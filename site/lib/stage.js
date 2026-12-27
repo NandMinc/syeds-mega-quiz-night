@@ -1,6 +1,8 @@
 // What the host and the players both see: the board, the clue being played, and the scores.
+import { compareOrder } from '/shared/board.js';
 import { h, region, score, themeSwitch, toast } from './dom.js';
 import { alarm } from './live.js';
+import { thing } from './order.js';
 import { getVolume, makeSlide, setVolume } from './slide.js';
 
 export const contestants = (s) => (s.settings.teams ? s.teams.map((t) => ({ ...t, online: s.players.some((p) => p.team === t.id && p.online), members: s.players.filter((p) => p.team === t.id) })) : s.players);
@@ -93,12 +95,18 @@ export function scoreData(s, you = null) {
   };
 }
 
+/** Someone's order, small, with what's in the right place marked if this page may know it. */
+export const orderList = (sorted) => sorted && h('div.sorted', {}, h('ol', {}, sorted.list.map((x) => h('li', { class: x.hit === undefined ? '' : x.hit ? 'hit' : 'miss' }, thing(x)))), sorted.hits !== undefined && h('small', {}, sorted.off ? `${sorted.hits} of ${sorted.list.length} in the right place, ${sorted.off} places off in all` : 'All in the right place'));
+export function sortedBy({ clue }, order) {
+  if (!order || !clue?.items) return null;
+  return { list: order.map((id, i) => { const { name, file } = clue.items.find((x) => x.id === id); return { name, file, hit: clue.right && clue.right[i] === id }; }), ...(clue.right && compareOrder(order, clue.right)) };
+}
 const SHARES = { 1: 'Right', 0.5: 'Half right', 0: 'Nothing lost', '-0.5': 'Half wrong', '-1': 'Wrong' };
 /** The final round's answers, as the host marks them. `onmark(id, share)` gives the host the buttons. */
 export const makeSheets = (onmark = null) => region('ul.sheets', ({ rows }) => rows.map((x) => h('li.sheet', { class: `hue-${x.color}` },
-  h('div', {}, h('strong', {}, x.name), h('p', {}, x.answer || 'No answer'), h('small', {}, x.wager === null ? 'No wager' : `Wagered ${score(x.wager)}`, x.share !== undefined && `. ${SHARES[x.share]}: ${x.points > 0 ? '+' : ''}${score(x.points)}`)),
+  h('div', {}, h('strong', {}, x.name), x.sorted ? orderList(x.sorted) : h('p', {}, x.answer || 'No answer'), h('small', {}, x.wager === null ? 'No wager' : `Wagered ${score(x.wager)}`, x.share !== undefined && `. ${SHARES[x.share]}: ${x.points > 0 ? '+' : ''}${score(x.points)}`)),
   onmark && h('div.row', {}, [[1, 'Right'], [0.5, 'Half'], [0, 'Nothing'], [-0.5, 'Lose half'], [-1, 'Wrong']].map(([share, name]) => h('button.button.dark', { 'aria-pressed': String(x.share === share), onclick: () => onmark(x.id, share) }, name))))));
-export const sheetRows = (s, all) => ({ rows: s.final ? contestants(s).filter((x) => s.final.sheets[x.id] && (all || s.final.sheets[x.id].share !== undefined)).map((x) => ({ id: x.id, name: x.name, color: x.color, ...s.final.sheets[x.id] })) : [] });
+export const sheetRows = (s, all) => ({ rows: s.final ? contestants(s).filter((x) => s.final.sheets[x.id] && (all || s.final.sheets[x.id].share !== undefined)).map((x) => ({ id: x.id, name: x.name, color: x.color, ...s.final.sheets[x.id], sorted: sortedBy(s, s.final.sheets[x.id].order) })) : [] });
 /** A picture, as big as the screen allows, on this screen only. */
 export function showPicture(file, name) {
   const dialog = h('dialog.picture-big', { onclose: () => dialog.remove(), onclick: () => dialog.close() }, h('img', { src: `/media/${file}`, alt: `Sent by ${name}` }), h('button.button', {}, 'Close'));
@@ -108,12 +116,12 @@ export function showPicture(file, name) {
 const after = (ms) => { const s = ms / 1000; return s < 60 ? `${s.toFixed(1)} s` : `${Math.floor(s / 60)} min ${Math.floor(s % 60)} s`; };
 /** What everyone sent in, first in first. `onmark(n, share)` gives the host the buttons. */
 export const makeSent = (onmark = null) => region('ol.sheets.sent', ({ rows, value }) => rows.map((x) => h('li.sheet', { class: `hue-${x.color}` },
-  h('div', {}, h('div.sent-head', {}, h('strong', {}, x.name), h('small', {}, after(x.ms))), x.text && h('p', {}, x.text),
+  h('div', {}, h('div.sent-head', {}, h('strong', {}, x.name), h('small', {}, after(x.ms))), x.text && h('p', {}, x.text), orderList(x.sorted),
     x.files.length > 0 && h('div.sent-pictures', {}, x.files.map((file) => h('button', { 'aria-label': `See ${x.name}’s picture bigger`, onclick: () => showPicture(file, x.name) }, h('img', { src: `/media/${file}`, alt: '' })))),
     !onmark && x.share !== undefined && h('small', {}, x.points ? `${x.points > 0 ? '+' : '−'}${score(Math.abs(x.points))}` : 'No points')),
   onmark && h('div.sent-marks', {}, [[1, 'Full'], [0.5, 'Half'], [0, 'None'], [-1, 'Wrong']].map(([share, name]) => h('button.button.dark', { 'aria-pressed': String(x.share === share), 'data-keep': `${x.n} ${share}`, onclick: () => onmark(x.n, share) }, h('span', {}, name), h('small', {}, `${share > 0 ? '+' : share < 0 ? '−' : ''}${score(Math.round(value * Math.abs(share)))}`)))))));
 /** `mine`: leave out a player's own answer while they can still change it, as they have it in front of them. */
-export const sentRows = (s, mine = false) => ({ value: s.clue?.value, rows: (s.clue?.sent ?? []).filter((x) => !mine || x.share !== undefined || s.clue.stage === 'answer').map((x) => { const who = contestants(s).find((y) => y.id === x.contestant); return { ...x, name: `${who?.name ?? 'Someone'}${s.settings.teams ? ` (${playerName(s, x.player)})` : ''}`, color: who?.color ?? 0 }; }) });
+export const sentRows = (s, mine = false) => ({ value: s.clue?.value, rows: (s.clue?.sent ?? []).filter((x) => !mine || x.share !== undefined || s.clue.stage === 'answer').map((x) => { const who = contestants(s).find((y) => y.id === x.contestant); return { ...x, sorted: sortedBy(s, x.order), name: `${who?.name ?? 'Someone'}${s.settings.teams ? ` (${playerName(s, x.player)})` : ''}`, color: who?.color ?? 0 }; }) });
 /** Shows what just happened (dice, gimmicks), but not what happened before the page opened. */
 export function makeNews() {
   let seen = null;

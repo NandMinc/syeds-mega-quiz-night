@@ -1,9 +1,9 @@
 // Turns a PowerPoint or Google Slides quiz into a board. lib/pptx.js reads the slides, lib/deck.js works out which is what.
-import { cleanBoard, emptyClue, emptySlide, LIMITS, roundName, setSlides } from '/shared/board.js';
+import { cleanBoard, emptyClue, emptySlide, LIMITS, roundName, setSlides, slidesOf } from '/shared/board.js';
 import { MOST } from '/shared/free.js';
 import { api, h, toast } from '../lib/dom.js';
 import { makeSheet } from '../lib/free.js';
-import { LEAST, sortDeck, tidy, wantsPicture } from '../lib/deck.js';
+import { itemsFrom, LEAST, sortDeck, tidy, wantsOrder, wantsPicture } from '../lib/deck.js';
 import { hasPicture, readDeck } from '../lib/pptx.js';
 import { upload } from '../lib/upload.js';
 
@@ -56,6 +56,7 @@ export async function importDeck(file, { say = () => {}, signal } = {}) {
   const isBoard = (i) => slides[i]?.links.length >= LEAST;
   let done = 0;
   let sendIns = 0;
+  const [sorted, unsorted] = [[], []]; // questions about putting things in order
   const total = plan.intro.length + [...plan.rounds.flatMap((r) => r.columns.flatMap((c) => c.cells)), plan.final].reduce((n, x) => n + (x ? x.question.length + x.answer.length : 0), 0);
   async function make(list) {
     const out = [];
@@ -73,6 +74,10 @@ export async function importDeck(file, { say = () => {}, signal } = {}) {
   async function fillIn(clue, x) {
     setSlides(clue, 'question', await make(x.question));
     setSlides(clue, 'answer', await make(x.answer));
+    if (wantsOrder(x.question.map((i) => slides[i].words.join(' ')).join(' '))) {
+      const { items, known } = itemsFrom(slidesOf(clue, 'question'), slidesOf(clue, 'answer'), LIMITS.items);
+      if (items.length) { Object.assign(clue, { reply: 'order', ...(!known && { judged: true }), items: items.map((y) => ({ ...y, name: y.name.slice(0, LIMITS.item) })) }); (known ? sorted : unsorted).push(slides[x.question[0]].n); }
+    }
     if (/[*?!]/.test(x.label)) clue.question.notes = `On the board: ${x.label}\n${clue.question.notes ?? ''}`.trim();
     return clue;
   }
@@ -86,7 +91,7 @@ export async function importDeck(file, { say = () => {}, signal } = {}) {
         for (const [r, x] of column.cells.slice(0, LIMITS.rows).entries()) {
           const beside = round.columns.map((c) => c.cells[r]?.value).find((v) => v !== null && v !== undefined);
           const clue = await fillIn(emptyClue(x.value ?? beside ?? (r + 1) * 100), x);
-          if (wantsPicture(x.question.map((i) => slides[i].words.join(' ')).join(' '))) { clue.reply = 'image'; sendIns += 1; }
+          if (!clue.reply && wantsPicture(x.question.map((i) => slides[i].words.join(' ')).join(' '))) { clue.reply = 'image'; sendIns += 1; }
           clues.push(clue);
         }
         categories.push({ name: column.name.slice(0, LIMITS.category), clues });
@@ -117,6 +122,8 @@ export async function importDeck(file, { say = () => {}, signal } = {}) {
   const stars = cells.filter((x) => /[*?!]/.test(x.label)).length;
   if (stars) notes.push(`${stars} squares had a mark, like 1000*. The board shows only the points; the mark is in the host’s notes.`);
   if (sendIns) notes.push(`${sendIns} ${sendIns === 1 ? 'question asks' : 'questions ask'} for a picture, so players send one in there instead of buzzing. You can change that in the question.`);
+  if (sorted.length) notes.push(`Players put things in order for the ${sorted.length === 1 ? 'question' : 'questions'} on ${list(sorted)}. The right order comes from the answer’s slide, so check it.`);
+  if (unsorted.length) notes.push(`Players put things in order for the ${unsorted.length === 1 ? 'question' : 'questions'} on ${list(unsorted)}, but the right order wasn’t clear, so the host picks who did best. You can set an order in the question instead.`);
   if (plan.left.length) notes.push(`Left out, as nothing leads to them: ${list(plan.left.map((i) => slides[i].n))}.`);
   for (const [what, on] of missed) notes.push(`${what}: ${list(on)}.`);
   return { id, questions: cells.filter((x) => x.question.length).length, rounds: clean.rounds.length, intro: clean.intro?.length ?? 0, final: Boolean(clean.final), notes };

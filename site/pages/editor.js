@@ -1,5 +1,7 @@
 // The board editor. It saves by itself a moment after each change.
-import { emptyCategory, emptyClue, emptyFinal, emptyRound, emptySlide, fitMedia, isEmptySlide, isPlayable, LAYOUTS, LIMITS, mediaOf, readYouTube, REPLIES, roundName, slidesOf, slideWords } from '/shared/board.js';
+import { emptyCategory, emptyClue, emptyFinal, emptyRound, emptySlide, fitMedia, isEmptySlide, isPlayable, itemsOf, LAYOUTS, LIMITS, mediaOf, readYouTube, REPLIES, roundName, slidesOf, slideWords } from '/shared/board.js';
+import { itemsFrom } from '../lib/deck.js';
+import { sortable } from '../lib/order.js';
 import { api, ask, h, logo, pickOne, themeSwitch, toast, tryTo } from '../lib/dom.js';
 import { makeSlide } from '../lib/slide.js';
 import { ACCEPT, fromLink, upload as send } from '../lib/upload.js';
@@ -275,6 +277,47 @@ export async function editor(app, id) {
         build();
       }
 
+      /** How players answer, and the things to sort if that's how. */
+      function answerWith() {
+        const kinds = isFinal ? [['', 'Write an answer'], ['order', REPLIES.order]] : Object.entries(REPLIES);
+        const fill = (always) => {
+          const found = itemsFrom(slidesOf(clue, 'question'), slidesOf(clue, 'answer'), LIMITS.items);
+          if (found.items.length) { clue.items = found.items.map((x) => ({ ...x, name: x.name.slice(0, LIMITS.item) })); if (found.known) delete clue.judged; else clue.judged = true; toast(found.known ? 'Filled in from your slides, in the answer’s order. Check it.' : 'Filled in from your slides. Their right order isn’t clear, so you pick who did best in the game.'); } else if (always) toast('There are fewer than three pictures on these slides.', true);
+        };
+        const choose = h('select', { onchange() {
+          if (this.value) clue.reply = this.value; else delete clue.reply;
+          if (clue.reply === 'order' && !clue.items?.length) { clue.items = [1, 2, 3].map(() => ({ name: '', file: null })); fill(false); }
+          changed();
+          build();
+        } }, kinds.map(([value, name]) => h('option', { value, selected: value === (clue.reply ?? '') }, name)));
+        const about = clue.reply === 'order' ? 'Players get these shuffled and drag them into order.' : clue.reply ? 'Answers come in with their times, and only the host sees them until they’re marked. The host gives each full points, half or none.' : '';
+        return h('div.field', {}, h('label.field', {}, h('span', {}, 'Players answer with'), choose, about && h('small', {}, about)), clue.reply === 'order' && itemList(fill));
+      }
+      function itemList(fill) {
+        clue.items ??= [];
+        /** Draws it again where it was scrolled to. `row` and `label` say which button to go back to. */
+        const again = (row, label) => {
+          const scrolled = [dialog, ...dialog.querySelectorAll('.clue-editor-body, .fields')].map((x) => x.scrollTop);
+          changed();
+          build();
+          [dialog, ...dialog.querySelectorAll('.clue-editor-body, .fields')].forEach((x, i) => { x.scrollTop = scrolled[i]; });
+          const buttons = [...dialog.querySelectorAll(`.edit-order li:nth-child(${(row ?? -1) + 1}) .nudge button`)];
+          (buttons.find((x) => x.textContent === label && !x.disabled) ?? buttons.find((x) => !x.disabled))?.focus({ preventScroll: true });
+        };
+        const list = h('ol.order.edit-order', {}, clue.items.map((item, i) => {
+          const name = item.name || `thing ${i + 1}`;
+          const picker = h('input', { type: 'file', accept: ACCEPT.image, hidden: true, onchange: tryTo(async (event) => { const [file] = event.target.files; if (!file) return; const media = await send(file); if (media?.kind !== 'image') throw new Error('That isn’t a picture.'); item.file = media.file; changed(); if (stillHere()) build(); }) });
+          return h('li', { 'data-at': i }, h('button.grip', { type: 'button', tabIndex: -1, 'aria-label': `Drag ${name}` }, '⠿'),
+            item.file ? h('button.item-picture', { type: 'button', title: 'Take the picture off', 'aria-label': `Take the picture off ${name}`, onclick() { item.file = null; again(); } }, h('img', { src: `/media/${item.file}`, alt: '', draggable: false })) : h('button.item-picture', { type: 'button', title: 'Add a picture', 'aria-label': `Add a picture to ${name}`, onclick: () => picker.click() }, '+'), picker,
+            h('input', { type: 'text', value: item.name, maxLength: LIMITS.item, placeholder: item.file ? 'Name (optional)' : 'Name', 'aria-label': `Name of thing ${i + 1}`, oninput() { item.name = this.value; changed(); } }),
+            h('div.nudge', {}, h('button', { type: 'button', disabled: i === 0, 'aria-label': `Move ${name} up`, onclick() { clue.items.splice(i - 1, 0, ...clue.items.splice(i, 1)); again(i - 1, '↑'); } }, '↑'), h('button', { type: 'button', disabled: i === clue.items.length - 1, 'aria-label': `Move ${name} down`, onclick() { clue.items.splice(i + 1, 0, ...clue.items.splice(i, 1)); again(i + 1, '↓'); } }, '↓'), h('button', { type: 'button', 'aria-label': `Remove ${name}`, onclick() { clue.items.splice(i, 1); again(); } }, '×')));
+        }));
+        sortable(list, () => { const next = [...list.children].map((x) => clue.items[Number(x.dataset.at)]); if (next.some((x, i) => x !== clue.items[i])) { clue.items = next; again(); } });
+        return h('div.field', {}, h('label.tick', {}, h('input', { type: 'checkbox', checked: clue.judged === true, onchange() { if (this.checked) clue.judged = true; else delete clue.judged; again(); } }), 'No right order: the host picks who did best'), h('span', {}, clue.judged ? 'Things to put in order' : 'In the right order, first to last'), list, h('div.row', {},
+          h('button.button', { type: 'button', disabled: clue.items.length >= LIMITS.items, onclick() { clue.items.push({ name: '', file: null }); again(); [...dialog.querySelectorAll('.edit-order input[type=text]')].at(-1)?.focus(); } }, 'Add'),
+          h('button.button', { type: 'button', async onclick() { if (itemsOf(clue).length && !await ask('Fill in from the slides?', { text: 'This replaces the list.', yes: 'Fill in' })) return; fill(true); again(); } }, 'Fill in from the slides')));
+      }
+
       const text = !free && h('textarea', { value: slide.text, maxLength: LIMITS.text, rows: slide.layout === 'text' ? 6 : 3, placeholder: side === 'question' ? 'What is the question?' : 'What is the answer?', oninput() { slide.text = this.value; changed(); clearTimeout(previewTimer); if (preview && !isEmptySlide(slide) && !stage.querySelector('.preview-empty')) preview.update(slide); else showPreview(slide); } });
       const tab = (name, label) => h('button', { role: 'tab', 'aria-selected': String(side === name), onclick() { side = name; build(); } }, label, isEmpty(clue, name) ? null : h('i.dot', { title: 'Written' }));
       dialog.onpaste = (event) => {
@@ -290,7 +333,7 @@ export async function editor(app, id) {
             h('div.tabs', { role: 'tablist' }, tab('question', 'Question'), tab('answer', 'Answer')),
             count > 1 && h('p.more-slides', {}, h('strong', {}, `This ${side} has ${count} slides.`), ' Here you see the first. The others are in the advanced editor.'),
             free && [h('p', {}, 'This slide was made in the advanced editor.'), h('div.row', {}, h('button.button.primary', { onclick: advanced }, 'Open the advanced editor'), h('button.button', { onclick: simplify }, 'Make it simple'))],
-            side === 'question' && !isFinal && h('label.field', {}, h('span', {}, 'Players answer with'), h('select', { onchange() { if (this.value) clue.reply = this.value; else delete clue.reply; changed(); build(); } }, Object.entries(REPLIES).map(([value, name]) => h('option', { value, selected: value === (clue.reply ?? '') }, name))), clue.reply && h('small', {}, 'Answers come in with their times, and only the host sees them until they’re marked. The host gives each full points, half or none.')),
+            side === 'question' && answerWith(),
             !free && [h('fieldset.layouts', {}, h('legend', {}, 'Layout'), Object.entries(LAYOUTS).map(([layout, { name }]) => h('label', {}, h('input', { type: 'radio', name: 'layout', checked: slide.layout === layout, onchange: () => setLayout(layout) }), h(`span.layout-icon.icon-${layout}`, { 'aria-hidden': 'true' }, h('i'), h('i')), h('span', {}, name)))),
             mediaFields(),
             h('label.field', {}, h('span', {}, slide.layout === 'text' ? 'Text' : 'Text (optional)'), text),

@@ -5,7 +5,7 @@ import { it } from 'node:test';
 import { fetchPublic, isPublic } from '../server/link.js';
 
 registerHooks({ resolve: (name, context, next) => next(name.startsWith('/shared/') ? new URL(`..${name}`, import.meta.url).href : name, context) });
-const { sortDeck, wantsPicture } = await import('../site/lib/deck.js');
+const { itemsFrom, sortDeck, wantsOrder, wantsPicture } = await import('../site/lib/deck.js');
 
 const slide = (title, { links = [], words = [], tables = [], shapes = [], media = false } = {}) => ({ title, words: [title, ...words].filter(Boolean), links, tables, shapes, media });
 const number = (list) => list.map((s, i) => ({ ...s, n: i + 1 }));
@@ -51,4 +51,23 @@ it('the server only follows links to public addresses', async () => {
 it('knows a question that asks for a picture', () => {
   for (const x of ['Bring me a screenshot of a cat', 'Paste it into the channel', 'Send me a photo', 'Post your best drawing']) assert.equal(wantsPicture(x), true, x);
   for (const x of ['What anime is this picture from?', 'Which film won Best Picture?', 'Who sends letters?', 'Which photographer took this?']) assert.equal(wantsPicture(x), false, x);
+});
+it('finds the things to sort, and their order, on the slides', () => {
+  const image = (file, x, y) => ({ type: 'image', x, y, w: 180, h: 150, media: { kind: 'image', file } });
+  const words = (t, x, y, w = 200) => ({ type: 'box', x, y, w, h: 40, paras: [{ runs: [{ t }] }] });
+  const free = (...objs) => ({ layout: 'free', objs });
+  const intro = free(words('Rank these', 0, 0, 1280));
+  const question = free(words('Rank these', 0, 0, 1280), image('a', 50, 120), words('Anna', 45, 275), image('b', 400, 125), words('Ben', 390, 280), image('c', 750, 118), words('Cleo', 740, 272));
+  // Numbered, in no order on the slide
+  const numbered = free(image('a', 750, 120), words('3. Anna', 740, 75), image('b', 50, 120), words('1. Benny', 45, 75), image('c', 400, 120), words('2. Cleo', 390, 75));
+  assert.deepEqual(itemsFrom([intro, question], [numbered], 15), { known: true, items: [{ name: 'Ben', file: 'b' }, { name: 'Cleo', file: 'c' }, { name: 'Anna', file: 'a' }] });
+  // By place: a row, then the one below, whatever numbers are beside them
+  const placed = free(image('c', 60, 300), words('76.7', 60, 455), image('b', 500, 110), words('13.3', 500, 265), image('a', 50, 100), words('30.6', 50, 255));
+  assert.deepEqual(itemsFrom([question], [placed], 15).items.map((x) => x.file), ['a', 'b', 'c']);
+  assert.deepEqual([itemsFrom([question], [free(image('x', 0, 0))], 15).known, itemsFrom([question], [], 2).items.length], [false, 0]);
+  assert.deepEqual(itemsFrom([intro], [numbered], 15).items, []);
+});
+it('knows a question that asks to sort things', () => {
+  for (const x of ['Sort these people by days watched', 'You Will have to rank them in order.', 'Put the films in the right order']) assert.equal(wantsOrder(x), true, x);
+  for (const x of ['What rank was that monster?', 'Fate/Grand Order', 'In what order did they appear?', 'What sort of animal is this?']) assert.equal(wantsOrder(x), false, x);
 });
