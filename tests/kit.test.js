@@ -206,11 +206,16 @@ it('cards are dealt at the start and to latecomers, chosen once, and hands are p
 });
 it('dice and draws tell everyone, and a game saved before all this still runs', () => {
   const { game, people: [a] } = setup();
-  g.roll(game, 20, () => 0.999);
-  assert.equal(g.view(game, { you: a.id }).news.text, '20, out of 20');
+  g.roll(game, 0, 20, () => 0.999);
+  assert.equal(g.view(game, { you: a.id }).news.text, '20 (0 to 20)');
   g.drawPlayer(game, () => 0);
   assert.deepEqual(g.view(game).news, { n: 2, text: 'P0', kind: 'roll' });
-  assert.throws(() => g.roll(game, 1));
+  for (const [value, says] of [[0, '0 (0 to 7)'], [0.999, '7 (0 to 7)']]) { g.roll(game, 0, 7, () => value); assert.equal(game.news.text, says); }
+  g.roll(game, 1, 100, () => 0);
+  assert.equal(game.news.text, '1 (1 to 100)');
+  g.flip(game, () => 0.9);
+  assert.equal(game.news.text, 'Tails');
+  for (const [from, to] of [[0, 0], [0, -5], [0, 2.5], [0, NaN], [0, 1e9], [undefined, 6]]) assert.throws(() => g.roll(game, from, to), /whole number/);
   for (const name of ['usedIn', 'hands', 'final', 'news']) delete game[name];
   open(game);
   buzz(game, a);
@@ -251,4 +256,74 @@ it('the host gets what is new on the answer slide, not the question again', () =
   g.close(game);
   g.pick(game, 0, 1);
   assert.equal(g.view(game, { host: true }).clue.crib, 'Paris');
+});
+
+it('answers sent in stay secret until marked, keep their order, and score full or half', () => {
+  const { game, people: [a, b, c] } = setup({ change: (x) => { const [one, two] = x.rounds[0].categories[0].clues; one.reply = 'image'; one.answer = words(''); two.reply = 'text'; } });
+  const send = (who, text, files = [], at = 2000) => g.sendIn(game, who, { text, files }, at);
+  g.pick(game, 0, 0);
+  g.show(game, 1000);
+  assert.throws(() => send(a, 'early'), /now/);
+  g.openBuzzers(game, 1000);
+  assert.equal(game.clue.stage, 'sending');
+  assert.equal(g.canBuzz(game, a), false);
+  assert.throws(() => g.callOn(game, a.id, 1500));
+  assert.throws(() => send(a, ' '), /first/);
+  assert.throws(() => send(a, '', ['1', '2', '3', '4', '5']), /most/);
+  send(a, 'mine', ['pic-a'], 3000);
+  send(b, 'later', [], 4000);
+  assert.doesNotMatch(seen(game, b), /mine|pic-a/);
+  assert.deepEqual(g.view(game, { you: c.id }).clue.sentBy, [a.id, b.id]);
+  assert.match(seen(game, a), /pic-a/);
+  send(a, 'better', ['pic-b'], 5000); // sending again gives up the earlier time
+  assert.deepEqual(game.clue.sent.map((x) => [x.player, x.ms]), [[b.id, 3000], [a.id, 4000]]);
+  const [first, second] = game.clue.sent;
+  g.markSent(game, first.n, 1);
+  g.markSent(game, second.n, -1);
+  g.markSent(game, second.n, 0.5); // a corrected mark doesn't count twice
+  assert.deepEqual([game.scores[b.id], game.scores[a.id], game.turn], [100, 50, b.id]);
+  assert.match(seen(game, c), /better/);
+  assert.throws(() => send(b, 'again'), /now/);
+  send(c, 'wrong');
+  g.markSent(game, game.clue.sent.at(-1).n, 0);
+  send(c, 'second try');
+  assert.equal(game.clue.sent.length, 4);
+  g.closeBuzzers(game);
+  assert.throws(() => send(c, 'too late'), /now/);
+  g.reveal(game, 9000);
+  assert.deepEqual([game.clue.stage, game.clue.side], ['answer', 'question']); // no answer slide, so the question stays
+  assert.match(seen(game, a), /second try/);
+  assert.throws(() => g.markSent(game, 99, 1));
+  assert.throws(() => g.markSent(game, first.n, 5));
+  g.close(game);
+  g.pick(game, 0, 1);
+  g.show(game, 1000);
+  g.openBuzzers(game, 1000);
+  assert.throws(() => send(a, 'x', ['pic']), /only text/);
+});
+it('the host can switch a question to sent in answers and back, until someone has answered', () => {
+  const { game, people: [a, b] } = setup({ settings: { teams: true } });
+  g.pick(game, 0, 0);
+  g.show(game, 1000);
+  g.setReply(game, 'text');
+  g.openBuzzers(game, 1000);
+  g.sendIn(game, a, { text: 'x', files: [] }, 2000);
+  assert.equal(game.clue.sent[0].contestant, a.team);
+  assert.notEqual(a.team, b.team);
+  g.closeBuzzers(game);
+  assert.throws(() => g.setReply(game, ''), /any more/);
+  g.close(game, false);
+  g.pick(game, 0, 0);
+  g.show(game, 1000);
+  g.setReply(game, 'image');
+  assert.throws(() => g.setReply(game, 'toString'));
+  g.setReply(game, '');
+  g.openBuzzers(game, 1000);
+  assert.equal(game.clue.stage, 'open');
+});
+it('a board keeps how a question is answered, and nothing made up', () => {
+  const board = emptyBoard();
+  const [one, two, three] = board.rounds[0].categories[0].clues;
+  Object.assign(one, { reply: 'image' }); Object.assign(two, { reply: 'constructor' }); Object.assign(three, { reply: '' });
+  assert.deepEqual(cleanBoard(board).rounds[0].categories[0].clues.slice(0, 3).map((x) => x.reply), ['image', undefined, undefined]);
 });

@@ -29,7 +29,7 @@ async function openZip(file) {
     const head = new DataView(await file.slice(e.at, e.at + 30).arrayBuffer());
     const from = e.at + 30 + head.getUint16(26, true) + head.getUint16(28, true);
     const packed = file.slice(from, from + e.packed);
-    if (e.method === 0) return packed;
+    if (e.method === 0) return new Blob([await packed.arrayBuffer()]); // a copy: WebKit uploads the start of the file in place of a part of it
     if (e.method !== 8) throw bad();
     return new Response(packed.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
   }

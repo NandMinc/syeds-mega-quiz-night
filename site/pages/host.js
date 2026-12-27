@@ -1,11 +1,12 @@
 // The host's page: the lobby, then the board with the controls beside it.
+import { isEmptySlide, REPLIES } from '/shared/board.js';
 import { DEALS } from '/shared/cards.js';
 import { atStep } from '/shared/free.js';
 import { makeSheet } from '../lib/free.js';
 import { makeSlide } from '../lib/slide.js';
 import { ask, copy, h, logo, pickOne, region, toast } from '../lib/dom.js';
 import { connect } from '../lib/live.js';
-import { boardData, connection, contestants, makeBoard, makeClue, makeNews, makeResults, makeScores, makeSheets, nameOf, playerName, scoreData, sheetRows, volumeControl } from '../lib/stage.js';
+import { boardData, connection, contestants, makeBoard, makeClue, makeNews, makeResults, makeScores, makeSent, makeSheets, nameOf, playerName, scoreData, sentRows, sheetRows, volumeControl } from '../lib/stage.js';
 
 export async function host(app, code) {
   let s = null;
@@ -67,7 +68,7 @@ export async function host(app, code) {
   const button = (label, key, kind, act, more) => h('button.control', { class: kind, 'data-key': key.toLowerCase(), 'data-keep': label, onclick: act, ...more }, h('span', {}, label), h('kbd', {}, KEYS[key] ?? key));
   let byHand = false;
   let stepped = ''; // the question that has had something to click through. Its buttons then stay until it's over
-  const canStep = (stage) => ['question', 'open', 'answer', 'info', 'writing', 'locked'].includes(stage);
+  const canStep = (stage) => ['question', 'open', 'sending', 'answer', 'info', 'writing', 'locked'].includes(stage);
   // The answer's slides, small, with everything on them that comes in by click. Pressing one shows it big, on this screen only
   const hasLook = (slide) => slide.layout === 'free' || Boolean(slide.media);
   const whole = (slide) => (slide.layout === 'free' ? atStep(slide, Infinity) : slide);
@@ -81,6 +82,7 @@ export async function host(app, code) {
       dialog.showModal();
     } }, h('div.slide-frame', {}, small));
   }
+  const sent = makeSent((n, share) => send('markSent', { n, share }));
   const sheets = makeSheets((id, share) => send('mark', { id, share }));
   const controls = region('section.controls', (d) => {
     if (d.phase === 'board') {
@@ -104,11 +106,15 @@ export async function host(app, code) {
         button('Back', 'ArrowLeft', '', () => send('back'), { disabled: !d.back || !canStep(stage) }),
         button({ play: 'Play', part: 'Next part', slide: 'Next slide' }[d.next] ?? 'Next', 'ArrowRight', stage === 'info' && d.next ? 'go' : '', () => send('next'), { disabled: !d.next || !canStep(stage), 'data-keep': 'next' }))),
       stage === 'loading' && h('p.waiting', {}, 'Loading on everyone’s devices…'),
-      stage === 'question' && !d.allOut && button('Open buzzers', ' ', 'go', () => send('open')),
-      stage === 'question' && d.allOut && h('p.waiting', {}, 'Everyone has had a go.'),
+      d.reply && ['question', 'sending'].includes(stage) && [
+        stage === 'question' ? button(d.sent ? 'Take answers again' : 'Let everyone answer', ' ', 'go', () => send('open')) : h('p.waiting.live', {}, `${d.sent} of ${d.of} sent something`),
+        button(d.noAnswer ? 'Show everyone’s answers' : 'Show the answer', 'A', stage === 'question' && d.sent ? 'go' : '', () => send('reveal')),
+        stage === 'sending' && button('Stop taking answers', 'L', '', () => send('lock'))],
+      stage === 'question' && !d.reply && !d.allOut && button('Open buzzers', ' ', 'go', () => send('open')),
+      stage === 'question' && !d.reply && d.allOut && h('p.waiting', {}, 'Everyone has had a go.'),
       stage === 'open' && h('p.waiting.live', {}, 'Buzzers are open'),
       stage === 'buzzed' && [h('p.answering', {}, h('strong', {}, d.buzzer), ' is answering'), h('div.pair', {}, button('Right', 'Y', 'right', () => send('judge', { right: true })), button('Wrong', 'N', 'wrong', () => send('judge', { right: false })))],
-      ['question', 'open', 'buzzed'].includes(stage) && button('Show the answer', 'A', '', () => send('reveal')),
+      !d.reply && ['question', 'open', 'buzzed'].includes(stage) && button('Show the answer', 'A', '', () => send('reveal')),
       stage === 'open' && button('Close buzzers', 'L', '', () => send('lock')),
       stage === 'info' && button('To the board', ' ', d.next ? '' : 'go', () => send('close')),
       stage === 'writing' && [h('p.waiting.live', {}, `${d.answered} of ${d.of} have written something`), button('Time’s up', ' ', 'go', () => send('lockFinal', { locked: true }))],
@@ -120,11 +126,15 @@ export async function host(app, code) {
         h('button.button.dark', { onclick: () => send('media', { action: 'skip', pos: -5 }) }, 'Back 5 s'), h('button.button.dark', { onclick: () => send('media', { action: 'restart' }) }, 'Restart'))),
       !d.kind && stage !== 'loading' && h('details.by-hand', { open: byHand, ontoggle() { byHand = this.open; } }, h('summary', {}, 'Points by hand'), h('ul', {}, d.people.map((x) => h('li', {}, h('span', {}, x.name), h('div.row', {},
         [[1, '+'], [0.5, '+'], [-0.5, '−'], [-1, '−']].map(([share, sign]) => { const n = Math.round(d.value * Math.abs(share)); return h('button.button.dark', { 'aria-label': `${sign === '+' ? 'Give' : 'Take'} ${n}: ${x.name}`, onclick: () => send('give', { id: x.id, share }) }, `${sign}${n}`); })))))),
-      ['question', 'open'].includes(stage) && h('button.link', { onclick: async () => { const id = await pickOne('Who answers?', s.players.filter((p) => !s.settings.teams || p.team).map((p) => ({ value: p.id, name: p.name })), 'They answer now, without buzzing.'); if (id) send('call', { player: id }); } }, 'Let someone answer without buzzing'),
+      stage === 'question' && !d.kind && !d.sent && !d.out && h('button.link', { onclick: async () => { const kind = await pickOne('How do they answer this one?', Object.entries(REPLIES).filter(([value]) => value !== (d.reply ?? '')).map(([value, name]) => ({ value: value || 'buzz', name }))); if (kind) send('reply', { kind: kind === 'buzz' ? '' : kind }); } }, d.reply ? 'Use buzzers or something else' : 'Have everyone send in an answer instead'),
+      !d.reply && ['question', 'open'].includes(stage) && h('button.link', { onclick: async () => { const id = await pickOne('Who answers?', s.players.filter((p) => !s.settings.teams || p.team).map((p) => ({ value: p.id, name: p.name })), 'They answer now, without buzzing.'); if (id) send('call', { player: id }); } }, 'Let someone answer without buzzing'),
       !d.kind && stage !== 'answer' && h('button.link', { onclick: () => send('close', { played: false }) }, 'Picked by mistake? Put it back')];
   });
+  let rollTo = '20'; // kept here, as the page redraws this part when someone joins
   const more = region('details.more', (d) => [h('summary', {}, 'Rules, players, dice'), rules(d),
-    h('div.row', {}, [[2, 'Flip a coin'], [6, 'Roll a die'], [20, 'Roll 20 sides']].map(([sides, name]) => h('button.button.dark', { onclick: () => send('roll', { sides }) }, name)), h('button.button.dark', { onclick: () => send('drawPlayer') }, 'Random player')),
+    h('div.row', {}, h('button.button.dark', { onclick: () => send('flip') }, 'Flip a coin'), h('button.button.dark', { onclick: () => send('roll', { from: 1, to: 100 }) }, 'Roll 100'),
+      h('form.roll-to', { onsubmit(event) { event.preventDefault(); send('roll', { from: 0, to: Number(rollTo) }); } }, h('button.button.dark', {}, 'Roll 0 to'), h('input', { type: 'number', min: 1, max: 1000000, step: 1, required: true, inputMode: 'numeric', value: rollTo, 'data-keep': 'roll-to', 'aria-label': 'Highest number to roll', oninput() { rollTo = this.value; } })),
+      h('button.button.dark', { onclick: () => send('drawPlayer') }, 'Random player')),
     h('ul.people', {}, d.players.map(person(d))),
     d.cards.length > 0 && h('div.hands', {}, h('h3', {}, 'Who has what'), h('ul', {}, d.players.map((p) => h('li', {}, h('strong', {}, p.name), h('div.row', {},
       p.hand.map(({ card, left }) => ({ card: d.cards.find((x) => x.id === card), left })).filter((x) => x.card).map(({ card, left }) => h('button.button.dark', { title: 'Take it away, or give one more use', onclick: async () => { const add = await pickOne(`${p.name}: ${card.name}`, [{ value: 'more', name: 'One more use' }, { value: 'less', name: 'Take it away' }], card.text); if (add) send('giveCard', { player: p.id, card: card.id, add: add === 'more' }); } }, left === null ? card.name : `${card.name} (${left})`)),
@@ -152,7 +162,7 @@ export async function host(app, code) {
         const id = x && [x.kind, s.round, x.c, x.r].join();
         if (x && (x.next || x.n || x.step)) stepped = id; else if (!x) stepped = '';
         controls.set({
-          stepped: Boolean(x) && stepped === id,
+          stepped: Boolean(x) && stepped === id, reply: x?.reply, sent: x?.sentBy?.length ?? 0, out: x?.out?.length ?? 0, noAnswer: Boolean(x?.answers?.every(isEmptySlide)),
           phase: s.phase, stage: x?.stage, answers: x?.answers, crib: x?.crib, notes: x?.notes, next: x?.next, n: x?.n, count: x?.count, back: Boolean(x?.n || x?.step), buzzer: x?.buzz && playerName(s, x.buzz.player), media: Boolean(x?.media), playing: x?.media?.playing,
           allOut: Boolean(x) && s.players.length > 0 && contestants(s).every((y) => x.out.includes(y.id) || x.blocked?.includes(y.id)), turn: s.turn && nameOf(s, s.turn),
           rounds: s.rounds, round: s.round, nextRound: s.rounds[s.round + 1], hasIntro: s.has.intro, canFinal: s.has.final && !Object.values(s.final?.sheets ?? {}).some((y) => y.share !== undefined),
@@ -165,7 +175,8 @@ export async function host(app, code) {
         clue.update(s);
         const marking = x?.kind === 'final' && ['locked', 'answer'].includes(x.stage);
         if (marking) sheets.set(sheetRows(s, true));
-        put(side, controls.el, ...(marking ? [sheets.el] : []), scores.el, more.el);
+        if (x?.reply) sent.set(sentRows(s));
+        put(side, controls.el, ...(marking ? [sheets.el] : []), ...(x?.sent?.length ? [sent.el] : []), scores.el, more.el);
       }
     }
     const layout = s.phase === 'lobby' ? 'lobby' : 'table';

@@ -6,6 +6,8 @@ export const LEAST = 5; // links that make a slide a board
 const FILLER = /^(extra( slide)?|scores?|blank|spare|back( to( the)? (board|game|start|questions?))?|click to add .*)$/i;
 const numberIn = (text) => { const found = /\d[\d,. ]*/.exec(text)?.[0].replace(/\D/g, ''); return found ? Math.min(LIMITS.value, Number(found)) : null; };
 const middle = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+/** Whether a question asks for a picture, like “bring me a screenshot” or “paste it into the channel”. */
+export const wantsPicture = (words) => /\b(screen ?shots?|paste (it|them|your|a)|(send|bring|post|upload|show)( me| us| in)? (a|an|your|the) (\w+ )?(pic(ture)?|photo|image|selfie|drawing)s?)\b/i.test(words);
 export const tidy = (text) => text.replace(/\s+/g, ' ').trim();
 
 /** The board on a slide: { columns: [{ name, cells: [{ text, to } | null] }], last: a slide that stands apart, or -1 } */

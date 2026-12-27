@@ -8,6 +8,7 @@ Make quiz boards and play them live with friends. One person hosts, and everyone
 - Import from PowerPoint or Google Slides, with pictures, sound, video and clicks
 - Slides with text, images, sound, and video, uploaded or from a link (of a YouTube video you can use only the sound), shown to everyone at the same moment
 - An advanced slide editor for when that isn't enough: things anywhere, shapes, tables, several slides per question, parts and lines that come and go by click, clips that wait, host notes
+- Questions where everyone sends in text or pictures instead, in order of arrival, with full or half points
 - Buzzers that go by when you pressed, not how fast your connection is
 - Teams, or everyone for themselves
 - Light or dark, by your system or your choice

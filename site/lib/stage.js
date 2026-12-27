@@ -99,6 +99,21 @@ export const makeSheets = (onmark = null) => region('ul.sheets', ({ rows }) => r
   h('div', {}, h('strong', {}, x.name), h('p', {}, x.answer || 'No answer'), h('small', {}, x.wager === null ? 'No wager' : `Wagered ${score(x.wager)}`, x.share !== undefined && `. ${SHARES[x.share]}: ${x.points > 0 ? '+' : ''}${score(x.points)}`)),
   onmark && h('div.row', {}, [[1, 'Right'], [0.5, 'Half'], [0, 'Nothing'], [-0.5, 'Lose half'], [-1, 'Wrong']].map(([share, name]) => h('button.button.dark', { 'aria-pressed': String(x.share === share), onclick: () => onmark(x.id, share) }, name))))));
 export const sheetRows = (s, all) => ({ rows: s.final ? contestants(s).filter((x) => s.final.sheets[x.id] && (all || s.final.sheets[x.id].share !== undefined)).map((x) => ({ id: x.id, name: x.name, color: x.color, ...s.final.sheets[x.id] })) : [] });
+/** A picture, as big as the screen allows, on this screen only. */
+export function showPicture(file, name) {
+  const dialog = h('dialog.picture-big', { onclose: () => dialog.remove(), onclick: () => dialog.close() }, h('img', { src: `/media/${file}`, alt: `Sent by ${name}` }), h('button.button', {}, 'Close'));
+  document.body.append(dialog);
+  dialog.showModal();
+}
+const after = (ms) => { const s = ms / 1000; return s < 60 ? `${s.toFixed(1)} s` : `${Math.floor(s / 60)} min ${Math.floor(s % 60)} s`; };
+/** What everyone sent in, first in first. `onmark(n, share)` gives the host the buttons. */
+export const makeSent = (onmark = null) => region('ol.sheets.sent', ({ rows, value }) => rows.map((x) => h('li.sheet', { class: `hue-${x.color}` },
+  h('div', {}, h('div.sent-head', {}, h('strong', {}, x.name), h('small', {}, after(x.ms))), x.text && h('p', {}, x.text),
+    x.files.length > 0 && h('div.sent-pictures', {}, x.files.map((file) => h('button', { 'aria-label': `See ${x.name}’s picture bigger`, onclick: () => showPicture(file, x.name) }, h('img', { src: `/media/${file}`, alt: '' })))),
+    !onmark && x.share !== undefined && h('small', {}, x.points ? `${x.points > 0 ? '+' : '−'}${score(Math.abs(x.points))}` : 'No points')),
+  onmark && h('div.sent-marks', {}, [[1, 'Full'], [0.5, 'Half'], [0, 'None'], [-1, 'Wrong']].map(([share, name]) => h('button.button.dark', { 'aria-pressed': String(x.share === share), 'data-keep': `${x.n} ${share}`, onclick: () => onmark(x.n, share) }, h('span', {}, name), h('small', {}, `${share > 0 ? '+' : share < 0 ? '−' : ''}${score(Math.round(value * Math.abs(share)))}`)))))));
+/** `mine`: leave out a player's own answer while they can still change it, as they have it in front of them. */
+export const sentRows = (s, mine = false) => ({ value: s.clue?.value, rows: (s.clue?.sent ?? []).filter((x) => !mine || x.share !== undefined || s.clue.stage === 'answer').map((x) => { const who = contestants(s).find((y) => y.id === x.contestant); return { ...x, name: `${who?.name ?? 'Someone'}${s.settings.teams ? ` (${playerName(s, x.player)})` : ''}`, color: who?.color ?? 0 }; }) });
 /** Shows what just happened (dice, gimmicks), but not what happened before the page opened. */
 export function makeNews() {
   let seen = null;

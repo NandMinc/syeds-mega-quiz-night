@@ -4,6 +4,7 @@
 // final  = { name, cap, question, answer, more? }   (`cap`: what everyone may wager, however few points they have)
 // card   = an item or class the maker made up (cards.js)
 // clue   = { value, question: slide, answer: slide, more?: { question: [slide], answer: [slide] } }   (`more`: the slides after the first)
+// clue.reply = 'text' or 'image' (pictures and text): everyone sends an answer in. Without it, they buzz.
 // slide  = { layout, text, media }, or one from the advanced editor (free.js)
 // media  = null | { kind: 'image' | 'audio' | 'video', file } | { kind: 'youtube', id, start, end, sound? }   (`sound`: a video that's only heard, uploaded ones too. `wait` on any but an image: the host starts it)
 //
@@ -22,6 +23,9 @@ export const LAYOUTS = {
   video: { name: 'Video', media: ['video', 'youtube'] },
   audio: { name: 'Audio', media: ['audio', 'youtube', 'video'] },
 };
+
+/** How players can answer a question. '' is the usual way, and isn't written down. */
+export const REPLIES = { '': 'Buzzers', text: 'Send in text', image: 'Send in pictures or text' };
 
 export const emptySlide = () => ({ layout: 'text', text: '', media: null });
 export const emptyClue = (value) => ({ value, question: emptySlide(), answer: emptySlide() });
@@ -139,7 +143,7 @@ function cleanRound(round) {
           name: text(category.name, LIMITS.category, 'A category name'),
           clues: category.clues.map((clue) => {
             if (!isObject(clue) || !Number.isInteger(clue.value) || clue.value < 0 || clue.value > LIMITS.value) throw wrong(`Points are whole numbers from 0 to ${LIMITS.value}.`);
-            return { value: clue.value, question: cleanSlide(clue.question), answer: cleanSlide(clue.answer), ...cleanMore(clue.more) };
+            return { value: clue.value, question: cleanSlide(clue.question), answer: cleanSlide(clue.answer), ...cleanMore(clue.more), ...(clue.reply && Object.hasOwn(REPLIES, clue.reply) ? { reply: clue.reply } : {}) };
           }),
         };
       }),

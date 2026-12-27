@@ -5,7 +5,7 @@ import { it } from 'node:test';
 import { fetchPublic, isPublic } from '../server/link.js';
 
 registerHooks({ resolve: (name, context, next) => next(name.startsWith('/shared/') ? new URL(`..${name}`, import.meta.url).href : name, context) });
-const { sortDeck } = await import('../site/lib/deck.js');
+const { sortDeck, wantsPicture } = await import('../site/lib/deck.js');
 
 const slide = (title, { links = [], words = [], tables = [], shapes = [], media = false } = {}) => ({ title, words: [title, ...words].filter(Boolean), links, tables, shapes, media });
 const number = (list) => list.map((s, i) => ({ ...s, n: i + 1 }));
@@ -47,4 +47,8 @@ it('the server only follows links to public addresses', async () => {
   for (const x of ['10.0.0.188', '192.168.1.1', '172.16.0.1', '127.0.0.1', '100.68.142.13', '169.254.169.254', '0.0.0.0', '224.0.0.1', '255.255.255.255', '::1', '::', 'fe80::1', 'fd00::1', '::ffff:10.0.0.1', '64:ff9b::a00:1', '2002:a00:1::', '2001:0:1::', 'nonsense']) assert.equal(isPublic(x), false, x);
   for (const link of ['http://example.com/a.mp3', 'https://10.0.0.188/', 'https://[::1]/', 'https://127.1/', 'https://2130706433/', 'https://localhost/', 'https://example.com:8443/', 'https://a:b@example.com/', 'file:///etc/passwd', 'javascript:1', 'what', undefined]) await assert.rejects(fetchPublic(link), (e) => e.expected === true, String(link));
   await assert.rejects(fetchPublic('https://example.com/x', (host) => host === 'docs.google.com'), /can’t be used/);
+});
+it('knows a question that asks for a picture', () => {
+  for (const x of ['Bring me a screenshot of a cat', 'Paste it into the channel', 'Send me a photo', 'Post your best drawing']) assert.equal(wantsPicture(x), true, x);
+  for (const x of ['What anime is this picture from?', 'Which film won Best Picture?', 'Who sends letters?', 'Which photographer took this?']) assert.equal(wantsPicture(x), false, x);
 });

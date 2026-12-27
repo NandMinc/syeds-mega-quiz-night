@@ -3,7 +3,7 @@ import { cleanBoard, emptyClue, emptySlide, LIMITS, roundName, setSlides } from 
 import { MOST } from '/shared/free.js';
 import { api, h, toast } from '../lib/dom.js';
 import { makeSheet } from '../lib/free.js';
-import { LEAST, sortDeck, tidy } from '../lib/deck.js';
+import { LEAST, sortDeck, tidy, wantsPicture } from '../lib/deck.js';
 import { hasPicture, readDeck } from '../lib/pptx.js';
 import { upload } from '../lib/upload.js';
 
@@ -55,6 +55,7 @@ export async function importDeck(file, { say = () => {}, signal } = {}) {
   document.body.append(bench);
   const isBoard = (i) => slides[i]?.links.length >= LEAST;
   let done = 0;
+  let sendIns = 0;
   const total = plan.intro.length + [...plan.rounds.flatMap((r) => r.columns.flatMap((c) => c.cells)), plan.final].reduce((n, x) => n + (x ? x.question.length + x.answer.length : 0), 0);
   async function make(list) {
     const out = [];
@@ -84,7 +85,9 @@ export async function importDeck(file, { say = () => {}, signal } = {}) {
         const clues = [];
         for (const [r, x] of column.cells.slice(0, LIMITS.rows).entries()) {
           const beside = round.columns.map((c) => c.cells[r]?.value).find((v) => v !== null && v !== undefined);
-          clues.push(await fillIn(emptyClue(x.value ?? beside ?? (r + 1) * 100), x));
+          const clue = await fillIn(emptyClue(x.value ?? beside ?? (r + 1) * 100), x);
+          if (wantsPicture(x.question.map((i) => slides[i].words.join(' ')).join(' '))) { clue.reply = 'image'; sendIns += 1; }
+          clues.push(clue);
         }
         categories.push({ name: column.name.slice(0, LIMITS.category), clues });
       }
@@ -113,6 +116,7 @@ export async function importDeck(file, { say = () => {}, signal } = {}) {
   if (bare) notes.push(`${bare} ${bare === 1 ? 'question has' : 'questions have'} no answer slide.`);
   const stars = cells.filter((x) => /[*?!]/.test(x.label)).length;
   if (stars) notes.push(`${stars} squares had a mark, like 1000*. The board shows only the points; the mark is in the host’s notes.`);
+  if (sendIns) notes.push(`${sendIns} ${sendIns === 1 ? 'question asks' : 'questions ask'} for a picture, so players send one in there instead of buzzing. You can change that in the question.`);
   if (plan.left.length) notes.push(`Left out, as nothing leads to them: ${list(plan.left.map((i) => slides[i].n))}.`);
   for (const [what, on] of missed) notes.push(`${what}: ${list(on)}.`);
   return { id, questions: cells.filter((x) => x.question.length).length, rounds: clean.rounds.length, intro: clean.intro?.length ?? 0, final: Boolean(clean.final), notes };

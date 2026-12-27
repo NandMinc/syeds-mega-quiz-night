@@ -2,7 +2,8 @@
 import { isUsable, needsClue, needsTarget } from '/shared/cards.js';
 import { api, ask, h, logo, pickOne, region, toast } from '../lib/dom.js';
 import { alarm, connect } from '../lib/live.js';
-import { boardData, connection, makeBoard, makeClue, makeNews, makeResults, makeScores, makeSheets, nameOf, playerName, scoreData, sheetRows, volumeControl } from '../lib/stage.js';
+import { boardData, connection, makeBoard, makeClue, makeNews, makeResults, makeScores, makeSent, makeSheets, nameOf, playerName, scoreData, sentRows, sheetRows, volumeControl } from '../lib/stage.js';
+import { ACCEPT, sendPicture } from '../lib/upload.js';
 
 /** Says who this browser is, so a reload or a lost connection keeps your seat. */
 function myKey() {
@@ -92,6 +93,48 @@ export async function play(app, code) {
   });
   const drafts = new Map(); // clue → what's typed, so a redraw doesn't lose it
   const sheets = makeSheets();
+  const sent = makeSent();
+
+  // Questions where everyone sends in an answer
+
+  const MOST_PICTURES = 4;
+  let draft = { seq: null, text: '', files: [], sending: 0, last: 0 };
+  async function addPictures(list) {
+    const mine = draft;
+    for (const file of [...list].filter((x) => x.type.startsWith('image/')).slice(0, Math.max(0, MOST_PICTURES - mine.files.length - mine.sending))) {
+      mine.sending += 1;
+      render();
+      try { mine.files.push(await sendPicture(code, myKey(), file)); } catch (error) { toast(error.message, true); }
+      mine.sending -= 1;
+      render();
+    }
+  }
+  const reply = region('section.reply', (d) => {
+    const change = d.mine && d.mine.share === undefined;
+    if (d.done) return h('div.panel', {}, h('h2', {}, d.done));
+    const pictures = d.kind === 'image' && [
+      h('div.sent-pictures', {}, d.files.map((file, i) => h('button', { 'aria-label': `Take picture ${i + 1} off`, title: 'Take it off', onclick() { draft.files = draft.files.filter((x) => x !== file); render(); } }, h('img', { src: `/media/${file}`, alt: '' }), h('span', { 'aria-hidden': 'true' }, '×')))),
+      h('label.drop.add-pictures', { class: d.files.length + d.sending >= MOST_PICTURES ? 'off' : '' }, h('input', { type: 'file', accept: ACCEPT.image, multiple: true, disabled: d.files.length + d.sending >= MOST_PICTURES || !d.open, onchange() { addPictures(this.files); this.value = ''; } }),
+        h('strong', {}, d.sending ? 'Sending your picture…' : 'Add a picture'), h('span', {}, `Choose, drop or paste. Up to ${MOST_PICTURES}`))];
+    return h('form.panel', { onsubmit(event) { event.preventDefault(); live.send({ t: 'send', text: draft.text, files: draft.files }); } },
+      h('h2', {}, change ? 'Sent!' : 'Your answer'),
+      h('p', {}, !d.open ? 'You can send it when the host says go.' : change ? 'Sending again replaces it, with the new time.' : d.mine ? 'That one is marked. You can try again.' : 'The others can’t see it until it’s marked.'),
+      h('textarea', { rows: 3, maxLength: 500, value: draft.text, 'data-keep': 'reply', 'aria-label': 'Your answer', placeholder: d.kind === 'image' ? 'Anything to say with it?' : 'Write your answer', oninput() { draft.text = this.value; } }),
+      pictures, h('button.button.primary.big', { disabled: !d.open || d.sending > 0, 'data-keep': 'send' }, change ? 'Send again' : 'Send'), d.others > 0 && h('small', {}, `${d.others} sent so far`));
+  });
+  function showReply(x) {
+    if (draft.seq !== x.seq) draft = { seq: x.seq, text: '', files: [], sending: 0, last: 0 };
+    const me = s.players.find((p) => p.id === s.you);
+    const mine = x.sent.filter((y) => y.contestant === (s.settings.teams ? me.team : me.id)).at(-1);
+    // A new answer starts empty once the last one didn't make it
+    if (mine?.share !== undefined && draft.last !== mine.n) Object.assign(draft, { text: '', files: [], last: mine.n });
+    const done = mine?.share > 0 ? 'You got points!' : x.stage === 'answer' ? 'Answers are in' : x.blocked?.includes(s.settings.teams ? me.team : me.id) ? 'You’re blocked on this one' : '';
+    reply.set({ seq: x.seq, kind: x.reply, open: x.stage === 'sending', done, mine: mine && { n: mine.n, share: mine.share }, files: [...draft.files], sending: draft.sending, others: x.sentBy.length });
+  }
+  const takesPictures = () => s?.clue?.reply === 'image' && s.clue.stage === 'sending' && !document.querySelector('dialog[open]');
+  addEventListener('paste', (event) => { if (takesPictures() && event.clipboardData.files.length) { event.preventDefault(); addPictures(event.clipboardData.files); } });
+  addEventListener('dragover', (event) => { if (s?.clue?.reply === 'image') event.preventDefault(); });
+  addEventListener('drop', (event) => { if (s?.clue?.reply !== 'image') return; event.preventDefault(); if (takesPictures()) addPictures(event.dataTransfer.files); });
 
   // The buzzer
 
@@ -103,7 +146,7 @@ export async function play(app, code) {
 
   /** `at` is when the finger went down, which is what counts, not when the message gets there. */
   function buzz(at) {
-    if (!s?.clue || !['question', 'open'].includes(s.clue.stage) || buzzer.dataset.look === 'off') return;
+    if (!s?.clue || s.clue.reply || !['question', 'open'].includes(s.clue.stage) || buzzer.dataset.look === 'off') return;
     const moment = live.now(at);
     if (moment < early || moment < s.clue.showAt) return;
     if (s.clue.stage === 'open' && moment >= s.clue.openAt) {
@@ -152,7 +195,7 @@ export async function play(app, code) {
   const scores = makeScores();
   const results = makeResults();
   const stage = h('div.stage');
-  const side = h('aside.side.player-side', {}, buzzer, final.el, hand.el, sheets.el, scores.el);
+  const side = h('aside.side.player-side', {}, buzzer, final.el, reply.el, sent.el, hand.el, sheets.el, scores.el);
   const table = h('main.table', {}, stage, side);
   let laid;
   const news = makeNews();
@@ -174,7 +217,11 @@ export async function play(app, code) {
       const mine = inFinal && s.final.sheets[s.settings.teams ? s.players.find((p) => p.id === s.you).team : s.you];
       final.el.hidden = !mine || x.stage === 'loading';
       if (mine) final.set(x.stage === 'wager' ? { stage: 'wager', most: s.final.most, wager: mine.wager } : { seq: x.seq, locked: x.stage !== 'writing', ...(x.stage === 'writing' ? { answer: s.settings.teams ? undefined : '' } : { answer: mine.answer }) });
-      buzzer.hidden = Boolean(inFinal);
+      const sends = Boolean(x?.reply);
+      reply.el.hidden = !sends || x.stage === 'loading';
+      sent.el.hidden = !sends;
+      if (sends) { showReply(x); sent.set(sentRows(s, true)); }
+      buzzer.hidden = Boolean(inFinal) || sends;
       hand.el.hidden = Boolean(inFinal);
       hand.set({ hand: s.hand, cards: s.cards, choices: choices(), clueUp: Boolean(x) && !x.kind && x.stage !== 'answer' });
       sheets.set(sheetRows(s, false));

@@ -15,7 +15,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 const MAX_BOARDS = 200;
 const MAX_BOARD = 4e6;
-const MAX_DECK = 300e6; // a Google Slides file, which only passes through // bytes
+const MAX_DECK = 300e6; // a Google Slides file, which only passes through
 const MAX_MEMBERS = 100; // if the invite link gets around, the uploads still can't fill the disk
 const SHARED = new Set(['/shared/board.js', '/shared/cards.js', '/shared/free.js']); // the only files outside site/ that pages may load
 const files = new Map(); // path → { stamp, body, tag }
@@ -83,6 +83,8 @@ export function createApp({ config, store, media, rooms }) {
       return json({ user: me?.email ?? null, google: config.google !== null, dev: config.devLogin, admin: me?.admin || undefined, invited: (!me && isInvited(request)) || undefined });
     }
     if ((match = is('GET', /^\/api\/games\/([A-Za-z]{4})$/))) return json(rooms.about(match[1]));
+
+    if ((match = is('POST', /^\/api\/games\/([A-Za-z]{4})\/picture$/))) return json(await rooms.picture(match[1], request.headers['x-player'], request, media), 201);
 
     const user = person(request);
     if (!user) throw problem('Sign in first.', 401);

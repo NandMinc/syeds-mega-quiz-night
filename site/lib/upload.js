@@ -13,6 +13,26 @@ export async function fromLink(text) {
   return { kind, file };
 }
 
+/**
+ * A picture a player sends in, for a question that asks for one. It's redrawn smaller first, which is quicker and leaves out what a
+ * photo says about where it was taken. Resolves to the file's name.
+ */
+export async function sendPicture(code, key, blob) {
+  const bitmap = await createImageBitmap(blob).catch(() => { throw new Error('Your browser can’t open that picture. Try a screenshot, PNG or JPG.'); });
+  const scale = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height));
+  const canvas = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(bitmap.width * scale)), height: Math.max(1, Math.round(bitmap.height * scale)) });
+  const pen = canvas.getContext('2d');
+  pen.fillStyle = '#fff'; // a JPG can't be see-through
+  pen.fillRect(0, 0, canvas.width, canvas.height);
+  pen.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const body = await new Promise((done) => { canvas.toBlob(done, 'image/jpeg', 0.86); });
+  const response = await fetch(`/api/games/${code}/picture`, { method: 'POST', headers: { 'X-Player': key }, body });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error ?? 'The picture didn’t get through.');
+  return result.file;
+}
+
 /** Resolves to { kind, file }, or to null when stopped through `signal`. `progress` gets a percentage. */
 export function upload(file, { progress = () => {}, signal } = {}) {
   return new Promise((done, fail) => {

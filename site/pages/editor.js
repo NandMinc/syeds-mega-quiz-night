@@ -1,5 +1,5 @@
 // The board editor. It saves by itself a moment after each change.
-import { emptyCategory, emptyClue, emptyFinal, emptyRound, emptySlide, fitMedia, isEmptySlide, isPlayable, LAYOUTS, LIMITS, mediaOf, readYouTube, roundName, slidesOf, slideWords } from '/shared/board.js';
+import { emptyCategory, emptyClue, emptyFinal, emptyRound, emptySlide, fitMedia, isEmptySlide, isPlayable, LAYOUTS, LIMITS, mediaOf, readYouTube, REPLIES, roundName, slidesOf, slideWords } from '/shared/board.js';
 import { api, ask, h, logo, pickOne, themeSwitch, toast, tryTo } from '../lib/dom.js';
 import { makeSlide } from '../lib/slide.js';
 import { ACCEPT, fromLink, upload as send } from '../lib/upload.js';
@@ -54,8 +54,11 @@ export async function editor(app, id) {
   const section = h('div.part');
   const boardPart = [h('div.section-head', {}, progress, tools), h('div.edit-scroll', {}, grid), h('p.hint', {}, 'Click a square to write its question and answer. Empty squares can’t be picked in a game.')];
   const host = h('button.button.primary', { onclick: tryTo(async () => {
+    // A save that's already going has the board as it was a moment ago, so wait for it and save what came after
     await save();
-    if (dirty) throw new Error('The board isn’t saved yet. Try again in a moment.');
+    for (let n = 0; saving && n < 150; n++) await new Promise((done) => { setTimeout(done, 100); });
+    await save();
+    if (dirty || saving) throw new Error('The board isn’t saved yet. Try again in a moment.');
     location.href = `/host/${(await api('/api/games', { method: 'POST', body: { board: id } })).code}`;
   }) }, 'Host this board');
   app.replaceChildren(
@@ -287,6 +290,7 @@ export async function editor(app, id) {
             h('div.tabs', { role: 'tablist' }, tab('question', 'Question'), tab('answer', 'Answer')),
             count > 1 && h('p.more-slides', {}, h('strong', {}, `This ${side} has ${count} slides.`), ' Here you see the first. The others are in the advanced editor.'),
             free && [h('p', {}, 'This slide was made in the advanced editor.'), h('div.row', {}, h('button.button.primary', { onclick: advanced }, 'Open the advanced editor'), h('button.button', { onclick: simplify }, 'Make it simple'))],
+            side === 'question' && !isFinal && h('label.field', {}, h('span', {}, 'Players answer with'), h('select', { onchange() { if (this.value) clue.reply = this.value; else delete clue.reply; changed(); build(); } }, Object.entries(REPLIES).map(([value, name]) => h('option', { value, selected: value === (clue.reply ?? '') }, name))), clue.reply && h('small', {}, 'Answers come in with their times, and only the host sees them until they’re marked. The host gives each full points, half or none.')),
             !free && [h('fieldset.layouts', {}, h('legend', {}, 'Layout'), Object.entries(LAYOUTS).map(([layout, { name }]) => h('label', {}, h('input', { type: 'radio', name: 'layout', checked: slide.layout === layout, onchange: () => setLayout(layout) }), h(`span.layout-icon.icon-${layout}`, { 'aria-hidden': 'true' }, h('i'), h('i')), h('span', {}, name)))),
             mediaFields(),
             h('label.field', {}, h('span', {}, slide.layout === 'text' ? 'Text' : 'Text (optional)'), text),

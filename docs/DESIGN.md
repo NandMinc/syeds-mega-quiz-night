@@ -39,6 +39,16 @@ Friends make Jeopardy-style boards and play them together from different places,
   `stepsOf` and `atStep` in `shared/free.js` work out what's seen when.
 - Players get lines still to come as filler of the same length, so the layout doesn't jump and nothing is given away.
 
+## Sending in an answer
+- `clue.reply` (`'text'` or `'image'`) makes a question one where everyone sends something in instead of buzzing. The host can also
+  switch it during the game, until someone has answered. The stage is then `sending` where it would be `open`.
+- `clue.sent` keeps them in order of arrival. `view()` shows each only to its sender (or team) and the host until it's marked or the
+  answer is out. Sending again replaces an unmarked one, with the new time. After a mark without points they can try again.
+- Players have no account: `POST /api/games/CODE/picture` goes by the player's key, only while their picture is asked for. It takes
+  pictures up to 5 MB, 12 per question and 60 MB per game, and they count for the host's space. They go a day after the game.
+- Pages redraw a picture before sending it, so a photo's hidden details (such as where it was taken) stay behind.
+- A question without an answer slide stays up when the host shows the answer.
+
 ## Gimmicks
 - They change every game, so a card is mostly words, plus effects from a short list (`shared/cards.js`). A card without effects only
   tells everyone it was used; the host does the rest with points by hand, `call`, dice and handing out cards.

@@ -1,11 +1,11 @@
 // The rules of a game, as plain functions on one plain object: no sockets, no timers, no clock (rooms.js has those).
 // Whoever answers and scores is a "contestant": a team when teams are on, or else a player.
-import { emptySlide, isPlayable, mediaOf, roundName, slidesOf, slideWords } from '../shared/board.js';
+import { emptySlide, isEmptySlide, isPlayable, mediaOf, REPLIES, roundName, slidesOf, slideWords } from '../shared/board.js';
 import { EFFECTS, isUsable, needsClue, needsTarget } from '../shared/cards.js';
 import { atStep, startOf, stepsOf } from '../shared/free.js';
 import { problem } from './problem.js';
 
-export const LIMITS = { players: 40, teams: 8, name: 20, answer: 300 };
+export const LIMITS = { players: 40, teams: 8, name: 20, answer: 300, reply: 500, pictures: 4 };
 export const COLORS = 8;
 
 export function cleanName(name) {
@@ -29,7 +29,7 @@ export const playerById = (game, id) => game.players.find((p) => p.id === id);
 export const contestantOf = (game, player) => (game.settings.teams ? player.team : player.id);
 const contestants = (game) => (game.settings.teams ? game.teams : game.players);
 /** May this player buzz, going by who they are and who has had a go? */
-export const canBuzz = (game, player) => Boolean(game.clue) && !game.clue.kind && contestantOf(game, player) !== null && !isOut(game, contestantOf(game, player));
+export const canBuzz = (game, player) => Boolean(game.clue) && !game.clue.kind && !game.clue.reply && contestantOf(game, player) !== null && !isOut(game, contestantOf(game, player));
 const isOut = ({ clue }, id) => clue.out.includes(id) || Boolean(clue.blocked?.includes(id));
 /** Tells everyone. Pages show it when `n` changes. */
 const say = (game, text, kind = '') => { game.news = { n: (game.news?.n ?? 0) + 1, text, kind }; };
@@ -58,6 +58,7 @@ export function removePlayer(game, id) {
   delete game.scores[id];
   if (game.hands) delete game.hands[id];
   if (game.turn === id) game.turn = null;
+  if (game.clue?.sent) game.clue.sent = game.clue.sent.filter((x) => x.contestant !== id);
   if (game.clue?.buzz?.player === id) Object.assign(game.clue, { buzz: null, stage: 'question' });
 }
 export const rename = (game, player, name) => { player.name = freeName(game.players, cleanName(name), player); };
@@ -150,7 +151,7 @@ export function pick(game, c, r) {
   if (!clue) throw problem("That clue doesn't exist.");
   if (game.used.includes(key(c, r))) throw problem('That one has been played.', 409);
   if (!isPlayable(clue)) throw problem('That clue has no question.', 409);
-  put(game, { c, r, value: clue.value });
+  put(game, { c, r, value: clue.value, ...(clue.reply && { reply: clue.reply, sent: [] }) });
 }
 const current = (game, ...stages) => {
   if (!game.clue) throw problem('No clue is open.', 409);
@@ -181,7 +182,7 @@ function nextIs(game) {
   const { objs } = slideOf(game);
   return objs.some((o) => o.play === step && o.step < step) && !objs.some((o) => o.step === step || o.until === step || o.paras?.some((p) => p.step === step)) ? 'play' : 'part';
 }
-const MOVING = ['question', 'open', 'answer', 'info', 'writing', 'locked']; // when the host can go through the slides
+const MOVING = ['question', 'open', 'sending', 'answer', 'info', 'writing', 'locked']; // when the host can go through the slides
 
 function turnTo(game, n, at) { Object.assign(game.clue, { n, step: 0 }); game.clue.media = playFrom(slideOf(game), at); }
 /** Brings in the slide's next part, or else the next slide of the question or the answer. */
@@ -209,10 +210,53 @@ export function show(game, at) {
   Object.assign(clue, { stage: { intro: 'info', final: 'writing' }[clue.kind] ?? 'question', showAt: at, media: playFrom(slideOf(game), at) });
   if (game.settings.autoOpen && !clue.kind) openBuzzers(game, at);
 }
+/** Opens the buzzers, or the sending in of answers on a question that takes those. */
 export function openBuzzers(game, at) {
-  Object.assign(current(game, 'question'), { stage: 'open', openAt: at, order: [] });
+  const clue = current(game, 'question');
+  Object.assign(clue, { stage: clue.reply ? 'sending' : 'open', openAt: at, order: [] });
+  if (clue.reply) clue.sentFrom ??= at;
 }
-export function closeBuzzers(game) { Object.assign(current(game, 'open'), { stage: 'question', openAt: null }); }
+export function closeBuzzers(game) { Object.assign(current(game, 'open', 'sending'), { stage: 'question', openAt: null }); }
+
+// Questions where everyone sends in an answer. clue.sent is [{ n, contestant, player, text, files, ms, share?, points?, along? }], first in first.
+
+/** The host changes how this question is answered, as long as nobody has. */
+export function setReply(game, kind) {
+  const clue = current(game, 'question');
+  if (clue.kind || !Object.hasOwn(REPLIES, kind) || clue.sent?.length || clue.out.length) throw problem("That can't be changed any more.", 409);
+  delete clue.sentFrom;
+  if (kind) Object.assign(clue, { reply: kind, sent: [] }); else { delete clue.reply; delete clue.sent; }
+}
+/** Whether this player can send something in now. Once theirs has won points, that's it. */
+export function canSend(game, player) {
+  const { clue } = game;
+  const id = contestantOf(game, player);
+  return clue?.stage === 'sending' && id !== null && !isOut(game, id) && !clue.sent.some((x) => x.contestant === id && x.share > 0) && clue.sent.filter((x) => x.contestant === id).length < 20;
+}
+/** Sending again takes the place of what the host hasn't marked yet. */
+export function sendIn(game, player, { text, files }, at) {
+  if (!canSend(game, player)) throw problem("You can't send anything now.", 409);
+  const { clue } = game;
+  const said = String(text ?? '').trim().slice(0, LIMITS.reply);
+  if (files.length > (clue.reply === 'image' ? LIMITS.pictures : 0)) throw problem(clue.reply === 'image' ? `The most is ${LIMITS.pictures} pictures.` : 'This question takes only text.');
+  if (!said && !files.length) throw problem('Write or add something first.');
+  const contestant = contestantOf(game, player);
+  clue.sent = clue.sent.filter((x) => x.contestant !== contestant || x.share !== undefined);
+  clue.sentCount = (clue.sentCount ?? 0) + 1;
+  clue.sent.push({ n: clue.sentCount, contestant, player: player.id, text: said, files, ms: Math.max(0, Math.round(at - clue.sentFrom)) });
+}
+/** `share` of the points: 1, 0.5 (second place, or half right), 0, -0.5 or -1. Marking again corrects it. */
+export function markSent(game, n, share) {
+  const clue = current(game, 'sending', 'question', 'answer');
+  const entry = clue.sent?.find((x) => x.n === n);
+  if (!entry || ![1, 0.5, 0, -0.5, -1].includes(share)) throw problem("That can't be marked.", 409);
+  for (const id of [entry.contestant, ...(entry.along ?? [])]) if (entry.points && contestants(game).some((x) => x.id === id)) addScore(game, id, -entry.points);
+  Object.assign(entry, { share, points: Math.round(clue.value * share * (share ? factor(game, entry.player, share > 0 ? 'win' : 'lose') : 1)) || 0, along: broughtAlong(game, entry.contestant) });
+  for (const id of [entry.contestant, ...entry.along]) if (contestants(game).some((x) => x.id === id)) addScore(game, id, entry.points);
+  const best = clue.sent.find((x) => x.share === 1);
+  if (best) game.turn = best.contestant;
+  say(game, `${nameOf(game, entry.contestant)}: ${entry.points > 0 ? '+' : ''}${entry.points}`);
+}
 
 /** `presses` is [{ player, at }], first press first. The first one answers. */
 export function award(game, presses, at) {
@@ -226,7 +270,7 @@ export function award(game, presses, at) {
 export function callOn(game, id, at) {
   const clue = current(game, 'question', 'open');
   const player = playerById(game, id);
-  if (clue.kind || !player || contestantOf(game, player) === null) throw problem("They can't answer now.", 409);
+  if (clue.kind || clue.reply || !player || contestantOf(game, player) === null) throw problem("They can't answer now.", 409);
   Object.assign(clue, { stage: 'buzzed', buzz: { player: id, contestant: contestantOf(game, player) }, order: [] });
   setMedia(game, 'pause', at);
 }
@@ -239,13 +283,15 @@ function factor(game, player, way) {
   return [...mine, ...used].filter((x) => x.type === way).reduce((all, x) => all * x.n, 1);
 }
 
+/** Whoever was brought along shares the points. */
+const broughtAlong = (game, contestant) => [...new Set((game.clue.boosts ?? []).filter((x) => x.type === 'join' && x.contestant === contestant).map((x) => x.target))].filter((id) => id !== contestant && contestants(game).some((x) => x.id === id));
+
 /** Right: they score and choose next. Wrong: they lose the points, and the others get another go. */
 export function judge(game, right, at) {
   const clue = current(game, 'buzzed');
   const { contestant, player } = clue.buzz;
   const points = right ? Math.round(clue.value * factor(game, player, 'win')) : game.settings.penalty ? 0 - Math.round(clue.value * factor(game, player, 'lose')) : 0;
-  // Whoever was brought along shares it
-  const along = [...new Set((clue.boosts ?? []).filter((x) => x.type === 'join' && x.contestant === contestant).map((x) => x.target))].filter((id) => id !== contestant && contestants(game).some((x) => x.id === id));
+  const along = broughtAlong(game, contestant);
   for (const id of [contestant, ...along]) addScore(game, id, points);
   clue.result = { player, contestant, right, points, along };
   clue.buzz = null;
@@ -260,7 +306,9 @@ export function judge(game, right, at) {
   openBuzzers(game, at);
 }
 export function reveal(game, at) {
-  const clue = current(game, 'question', 'open', 'buzzed', 'locked');
+  const clue = current(game, 'question', 'open', 'sending', 'buzzed', 'locked');
+  // Nothing on the answer slide: the question stays up, instead of an empty slide
+  if (slides(game, 'answer').every(isEmptySlide)) return void Object.assign(clue, { stage: 'answer', buzz: null, openAt: null });
   Object.assign(clue, { stage: 'answer', side: 'answer', buzz: null, openAt: null });
   turnTo(game, 0, at);
 }
@@ -374,9 +422,11 @@ export function useCard(game, player, cardId, targetId = null) {
   if (held.left !== null) held.left -= 1;
   say(game, `${player.name} uses ${card.name}${them === null ? '' : ` on ${target.name}`}`, 'card');
 }
-export function roll(game, sides, random = Math.random) {
-  if (!Number.isInteger(sides) || sides < 2 || sides > 1000) throw problem('A die has 2 to 1000 sides.');
-  say(game, sides === 2 ? (random() < 0.5 ? 'Heads' : 'Tails') : `${Math.floor(random() * sides) + 1}, out of ${sides}`, 'roll');
+export const flip = (game, random = Math.random) => say(game, random() < 0.5 ? 'Heads' : 'Tails', 'roll');
+/** A whole number from `from` to `to`, both included. */
+export function roll(game, from, to, random = Math.random) {
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to <= from || to > 1_000_000) throw problem('Roll up to a whole number from 1 to 1000000.');
+  say(game, `${from + Math.floor(random() * (to - from + 1))} (${from} to ${to})`, 'roll');
 }
 export function drawPlayer(game, random = Math.random) {
   if (!game.players.length) throw problem('Nobody is here yet.');
@@ -431,6 +481,12 @@ function crib(game) {
   const asked = new Set(lines('question').map((x) => x.same));
   return lines('answer').filter((x) => x.t.trim() && !(x.free && asked.has(x.same))).map((x) => x.t).join('\n');
 }
+/** What was sent in: each to whoever sent it (or their team) and the host, and to everyone once it's marked or the answer is out. */
+function sentView(clue, host, me) {
+  if (!clue?.reply) return {};
+  const open = host || clue.stage === 'answer';
+  return { sent: clue.sent.filter((x) => open || x.contestant === me || x.share !== undefined), sentBy: [...new Set(clue.sent.map((x) => x.contestant))] };
+}
 export function view(game, { host = false, you = null, online = () => true } = {}) {
   const { clue, board } = game;
   const player = you && playerById(game, you);
@@ -450,7 +506,7 @@ export function view(game, { host = false, you = null, online = () => true } = {
     has: { intro: Boolean(board.intro), final: Boolean(board.final && isPlayable(board.final)) },
     final: game.final && board.final ? finalView(game, host, player ? contestantOf(game, player) : null) : null,
     clue: clue && {
-      ...clue, category: clue.kind ? { intro: 'Before we start', final: board.final?.name || 'Final question' }[clue.kind] : grid(game)[clue.c].name, cap: clue.kind === 'final' ? board.final.cap : undefined,
+      ...clue, category: clue.kind ? { intro: 'Before we start', final: board.final?.name || 'Final question' }[clue.kind] : grid(game)[clue.c].name, cap: clue.kind === 'final' ? board.final.cap : undefined, ...sentView(clue, host, player ? contestantOf(game, player) : null),
       slide: waiting ? null : shown(game, clue.stage === 'loading' && !host),
       // Pictures of the question's later slides, so they're there at once. Their names give nothing away
       preload: clue.side === 'question' && !waiting ? questionMedia(game).filter((m) => m.kind === 'image').map((m) => m.file) : [],
