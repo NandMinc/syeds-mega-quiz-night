@@ -1,0 +1,111 @@
+// What the host and the players both see: the board, the clue being played, and the scores.
+import { h, region, score } from './dom.js';
+import { alarm } from './live.js';
+import { getVolume, makeSlide, setVolume } from './slide.js';
+
+export const contestants = (s) => (s.settings.teams ? s.teams.map((t) => ({ ...t, online: s.players.some((p) => p.team === t.id && p.online), members: s.players.filter((p) => p.team === t.id) })) : s.players);
+export const nameOf = (s, id) => contestants(s).find((x) => x.id === id)?.name ?? 'Someone';
+export const playerName = (s, id) => s.players.find((p) => p.id === id)?.name ?? 'Someone';
+
+/** `onpick(c, r, used)` makes the clues buttons, for the host. */
+export function makeBoard(onpick = null) {
+  return region('div.board', ({ board, columns, rows }) => {
+    const size = Math.max(columns, 1);
+    const head = board.map((category, c) => h('div.board-head', { class: `hue-${c}` }, h('span', {}, category.name || `Category ${c + 1}`)));
+    const cells = Array.from({ length: rows }, (_, r) => board.map((category, c) => {
+      const { value, used, empty } = category.clues[r];
+      const label = `${category.name || `Category ${c + 1}`} for ${value}`;
+      const face = h('span', {}, String(value));
+      if (used || empty) return h(onpick && used ? 'button.tile.gone' : 'div.tile.gone', { title: onpick && used ? 'Played. Click to put it back' : '', 'aria-label': `${label}, ${used ? 'played' : 'empty'}`, onclick: onpick && used ? () => onpick(c, r, true) : null }, face);
+      return h(onpick ? 'button.tile' : 'div.tile', { class: `hue-${c}`, 'aria-label': label, onclick: onpick ? () => onpick(c, r, false) : null }, face);
+    }));
+    const grid = h('div.board-grid', {}, head, cells);
+    grid.style.setProperty('--columns', size);
+    grid.style.setProperty('--rows', rows);
+    return grid;
+  });
+}
+export const boardData = (s) => ({ board: s.board, columns: s.board.length, rows: s.board[0].clues.length });
+
+/** The open clue. It loads behind a cover, and the cover comes off at the same moment for everyone. */
+export function makeClue(live) {
+  const cover = h('div.cover');
+  const holder = h('div.slide-holder');
+  const ribbon = region('div.ribbon-place', (r) => r && h('div.ribbon', { class: r.kind }, h('strong', {}, r.text), r.more && h('span', {}, r.more)));
+  const head = region('div.clue-head', (d) => [h('span.clue-value', { class: `hue-${d.c}` }, String(d.value)), h('span.clue-category', {}, d.category || `Category ${d.c + 1}`), d.answer && h('span.clue-side', {}, 'Answer')]);
+  const el = h('div.clue', {}, head.el, h('div.slide-frame', {}, holder, cover), ribbon.el);
+  const uncover = alarm(live);
+  let shown = null;
+
+  function clear() { shown?.slide.destroy(); shown = null; }
+  return {
+    el, clear,
+    update(s) {
+      const { clue } = s;
+      if (!clue) return clear();
+      head.set({ c: clue.c, value: clue.value, category: clue.category, answer: clue.side === 'answer' });
+      const id = `${clue.seq} ${clue.side}`;
+      if (shown?.id !== id) {
+        clear();
+        const slide = makeSlide(clue.slide);
+        shown = { id, slide };
+        holder.replaceChildren(slide.el);
+        if (clue.stage === 'loading') {
+          cover.replaceChildren(h('span.cover-value', {}, String(clue.value)), h('span', {}, 'Getting ready…'));
+          cover.className = `cover hue-${clue.c}`;
+          cover.hidden = false;
+          slide.ready.then(() => live.send({ t: 'ready', seq: clue.seq }));
+        }
+      }
+      shown.slide.setText(clue.slide.text);
+      if (clue.stage === 'loading') return;
+      // Later clues' covers come off with this same alarm, so an old one can't uncover a new clue
+      uncover(clue.showAt, () => { cover.hidden = true; });
+      shown.slide.follow(clue.media, live.now);
+      const order = clue.order.slice(1, 4).map((p) => `${playerName(s, p.player)} +${((p.ms - clue.order[0].ms) / 1000).toFixed(2)}s`).join('   ');
+      if (clue.stage === 'buzzed') {
+        const team = s.settings.teams ? ` for ${nameOf(s, clue.buzz.contestant)}` : '';
+        ribbon.set({ kind: 'buzzed', text: `${playerName(s, clue.buzz.player)} buzzed${team}`, more: order });
+      } else if (clue.result) {
+        const { right, points, contestant } = clue.result;
+        const over = clue.stage === 'answer' && !right;
+        ribbon.set(over ? null : { kind: right ? 'right' : 'wrong', text: `${nameOf(s, contestant)} ${right ? 'got it' : 'missed'}`, more: points ? `${points > 0 ? '+' : '−'}${Math.abs(points)}` : '' });
+      } else ribbon.set(null);
+    },
+  };
+}
+
+/** `onscore(contestant)` and `onturn(contestant)` are for the host. */
+export function makeScores({ onscore = null, onturn = null } = {}) {
+  return region('ul.scores', ({ list, turn, buzz, out, mine, teams }) => list.map((x) => h('li.score', { class: [`hue-${x.color}`, x.online ? '' : 'away', buzz === x.id ? 'buzzing' : '', out.includes(x.id) ? 'out' : '', mine === x.id ? 'mine' : ''].join(' ') },
+    h('div.score-who', {},
+      h('span.score-name', {}, x.name),
+      h('span.score-note', {}, [turn === x.id && 'Picks next', out.includes(x.id) && 'Had a go', !x.online && 'Away', teams && x.members.map((m) => m.name).join(', ')].filter(Boolean).join(' · '))),
+    onscore ? h('button.score-points', { title: 'Change score', 'aria-label': `Change ${x.name}’s score, now ${x.score}`, onclick: () => onscore(x) }, score(x.score)) : h('span.score-points', {}, score(x.score)),
+    onturn && turn !== x.id && h('button.score-turn', { title: `${x.name} picks next`, 'aria-label': `${x.name} picks next`, onclick: () => onturn(x) }, 'Next pick'))));
+}
+export function scoreData(s, you = null) {
+  const me = s.players.find((p) => p.id === you);
+  return {
+    list: contestants(s).map((x) => ({ id: x.id, name: x.name, color: x.color, online: x.online, score: s.scores[x.id] ?? 0, members: x.members?.map((m) => ({ name: m.name })) })).sort((a, b) => b.score - a.score),
+    turn: s.turn, buzz: s.clue?.buzz?.contestant ?? null, out: s.clue?.out ?? [], mine: me ? (s.settings.teams ? me.team : me.id) : null, teams: s.settings.teams,
+  };
+}
+
+export const makeResults = () => region('div.results', ({ list }) => {
+  const best = list[0]?.score;
+  const winners = list.filter((x) => x.score === best);
+  return [
+    h('p.results-lead', {}, winners.length > 1 ? 'It’s a tie!' : 'Winner'),
+    h('h1', {}, winners.map((x) => x.name).join(' & ') || 'Nobody played'),
+    h('ol.podium', {}, list.map((x) => h('li', { class: `hue-${x.color}` }, h('span.place', {}, String(list.filter((y) => y.score > x.score).length + 1)), h('span', {}, x.name), h('strong', {}, score(x.score))))),
+  ];
+});
+
+export function volumeControl() {
+  return h('label.volume', {}, h('span', {}, 'Volume'), h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: getVolume(), oninput() { setVolume(Number(this.value)); } }));
+}
+export const connection = () => {
+  const el = h('div.connection', { hidden: true, role: 'status' }, 'Connection lost. Getting you back in…');
+  return { el, status: (s) => { el.hidden = s === 'on'; } };
+};

@@ -1,0 +1,132 @@
+// One slide, the same in the editor's preview, on the host's page and for players. Sizes are relative to the slide itself.
+import { h } from './dom.js';
+
+const YOUTUBE = 'https://www.youtube-nocookie.com';
+const LONGEST_LOAD = 4500;
+let volume = Number(localStorage.getItem('volume') ?? 0.8);
+const showing = new Set();
+export const getVolume = () => volume;
+export function setVolume(value) {
+  volume = value;
+  localStorage.setItem('volume', value);
+  for (const slide of showing) slide.volume();
+}
+
+const once = (el, event) => new Promise((done) => { el.addEventListener(event, done, { once: true }); });
+const textSize = (text) => { const n = text.length + (text.split('\n').length - 1) * 25; return n <= 40 ? 'xl' : n <= 110 ? 'l' : n <= 240 ? 'm' : 's'; };
+
+/**
+ * `controls` shows the player's own buttons, for the editor. Otherwise `follow` keeps it where everyone else is.
+ * Returns { el, ready, setText, follow, destroy }.
+ */
+export function makeSlide(slide, { controls = false } = {}) {
+  const text = h('div.slide-text');
+  const setText = (words) => { text.textContent = words; text.dataset.size = textSize(words); el.classList.toggle('no-text', !words.trim()); };
+  const el = h('div.slide', { class: `layout-${slide.layout}` });
+  const player = makePlayer(slide.media, controls);
+  setText(slide.text);
+  if (player) el.append(h('div.slide-media', { class: `kind-${slide.media.kind}` }, player.el));
+  else if (slide.layout !== 'text') el.classList.add('no-media');
+  el.append(text);
+
+  let wanted = null;
+  let timer;
+  /** `media` is { playing, pos, at }, on the clock `now` reads: at the moment `at`, everyone is at `pos` seconds. */
+  function follow(media, now) {
+    if (!player?.play) return;
+    wanted = media;
+    clearTimeout(timer);
+    if (!media) return;
+    const wait = media.at - now();
+    if (media.playing && wait > 0) { player.hold(media.pos); timer = setTimeout(() => follow(wanted, now), wait); return; }
+    if (!media.playing) { player.pause(media.pos); return; }
+    player.play(media.pos + (now() - media.at) / 1000);
+    timer = setTimeout(() => follow(wanted, now), 1000);
+  }
+  showing.add(player ?? el);
+  if (!player) showing.delete(el);
+  return {
+    el, setText, follow,
+    ready: player ? Promise.race([player.ready, new Promise((done) => { setTimeout(done, LONGEST_LOAD); })]) : Promise.resolve(),
+    destroy() { clearTimeout(timer); showing.delete(player); player?.destroy?.(); el.remove(); },
+  };
+}
+
+function makePlayer(media, controls) {
+  if (!media) return null;
+  if (media.kind === 'youtube') return youTube(media, controls);
+  const src = `/media/${media.file}`;
+  if (media.kind === 'image') {
+    const img = h('img', { src, alt: '', draggable: false });
+    return { el: img, ready: img.decode().catch(() => {}), volume() {} };
+  }
+  const isVideo = media.kind === 'video';
+  const av = h(isVideo ? 'video' : 'audio', { src, preload: 'auto', controls, playsInline: true });
+  av.volume = volume;
+  const blocked = h('button.unblock', { hidden: true, onclick() { blocked.hidden = true; av.play().catch(() => {}); } }, 'Tap to turn on sound');
+  const el = h('div.av', {}, isVideo ? av : [h('div.record', { 'aria-hidden': 'true' }, h('span'), h('span'), h('span'), h('span'), h('span'), h('span'), h('span')), av], blocked);
+  const seek = (to) => { if (Math.abs(av.currentTime - to) > 0.3 && !(av.duration <= to)) av.currentTime = to; };
+  return {
+    el,
+    ready: Promise.race([once(av, 'canplaythrough'), once(av, 'error')]),
+    hold(pos) { av.pause(); seek(pos); },
+    play(pos) {
+      if (av.duration <= pos) return;
+      seek(pos);
+      if (!av.paused) { blocked.hidden = true; el.classList.add('playing'); return; }
+      av.play().then(() => { blocked.hidden = true; el.classList.add('playing'); }, (error) => { if (error.name === 'NotAllowedError') blocked.hidden = false; });
+    },
+    pause(pos) { av.pause(); seek(pos); blocked.hidden = true; el.classList.remove('playing'); },
+    volume() { av.volume = volume; },
+    destroy() { av.pause(); av.removeAttribute('src'); av.load(); },
+  };
+}
+
+/** YouTube's own player, driven by messages so that none of its scripts run on this site. */
+function youTube(media, controls) {
+  const query = new URLSearchParams({ enablejsapi: 1, origin: location.origin, playsinline: 1, rel: 0, controls: controls ? 1 : 0, disablekb: controls ? 0 : 1, start: media.start, ...(media.end ? { end: media.end } : {}) });
+  const frame = h('iframe', { src: `${YOUTUBE}/embed/${media.id}?${query}`, allow: 'autoplay; encrypted-media; picture-in-picture', title: 'Video', referrerPolicy: 'strict-origin-when-cross-origin' });
+  const el = h('div.av', { class: controls ? '' : 'follows' }, frame);
+  let loaded = false;
+  const post = (data) => { if (loaded) frame.contentWindow?.postMessage(JSON.stringify(data), YOUTUBE); };
+  const command = (func, ...args) => post({ event: 'command', func, args });
+  let known = { state: -1, time: 0, at: 0 };
+  let stuckSince = null;
+  let ready;
+  const isReady = new Promise((done) => { ready = done; });
+  function hear({ source, origin, data }) {
+    if (source !== frame.contentWindow || origin !== YOUTUBE) return;
+    let m;
+    try { m = JSON.parse(data); } catch { return; }
+    if (m.event === 'onReady' || m.event === 'initialDelivery') { command('setVolume', volume * 100); ready(); }
+    if (m.info && typeof m.info === 'object') {
+      if ('playerState' in m.info) known.state = m.info.playerState;
+      if ('currentTime' in m.info) Object.assign(known, { time: m.info.currentTime, at: performance.now() });
+    }
+  }
+  addEventListener('message', hear);
+  frame.addEventListener('load', () => { loaded = true; post({ event: 'listening', id: 1, channel: 'widget' }); });
+  const PLAYING = 1;
+  const ENDED = 0;
+  return {
+    el, ready: isReady,
+    hold() {},
+    play(pos) {
+      if (controls || known.state === ENDED || (media.end && pos >= media.end)) return;
+      const here = known.time + (known.state === PLAYING ? (performance.now() - known.at) / 1000 : 0);
+      if (Math.abs(here - pos) > 0.75) command('seekTo', pos, true);
+      if (known.state === PLAYING) { stuckSince = null; el.classList.remove('needs-tap'); return; }
+      command('playVideo');
+      // Some browsers only let a video start from a tap on the video itself
+      stuckSince ??= performance.now();
+      if (performance.now() - stuckSince > 3000) el.classList.add('needs-tap');
+    },
+    pause(pos) {
+      stuckSince = null;
+      command('pauseVideo');
+      if (Math.abs(known.time - pos) > 1) command('seekTo', pos, true);
+    },
+    volume() { command('setVolume', volume * 100); },
+    destroy() { removeEventListener('message', hear); },
+  };
+}
