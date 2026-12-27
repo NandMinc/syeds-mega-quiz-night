@@ -5,7 +5,8 @@
 // card   = an item or class the maker made up (cards.js)
 // clue   = { value, question: slide, answer: slide, more?: { question: [slide], answer: [slide] } }   (`more`: the slides after the first)
 // clue.reply = 'text' or 'image' (pictures and text): everyone sends an answer in. Without it, they buzz.
-//               'order': they put clue.items = [{ name, file }] in order. The list is in the right order. Also on `final`.
+//               'order': they put clue.items = [{ name, file }] in order. The list is in the right order,
+//               unless `judged`: then the host picks who did best. Also on `final`.
 // slide  = { layout, text, media }, or one from the advanced editor (free.js)
 // media  = null | { kind: 'image' | 'audio' | 'video', file } | { kind: 'youtube', id, start, end, sound? }   (`sound`: a video that's only heard, uploaded ones too. `wait` on any but an image: the host starts it)
 //
@@ -104,11 +105,11 @@ function cleanMore(more) {
   });
   return sides.some(([, slides]) => slides.length) ? { more: Object.fromEntries(sides) } : {};
 }
-function cleanReply({ reply, items }, kinds) {
+function cleanReply({ reply, items, judged }, kinds) {
   if (!reply || !kinds.includes(reply)) return {};
   if (reply !== 'order') return { reply };
   if (!Array.isArray(items) || items.length > LIMITS.items) throw wrong(`There are at most ${LIMITS.items} things to put in order.`);
-  return { reply, items: items.map((x) => {
+  return { reply, ...(judged === true ? { judged } : {}), items: items.map((x) => {
     if (!isObject(x) || (x.file && !FILE.test(x.file))) throw wrong('Something to put in order is broken.');
     return { name: text(x.name, LIMITS.item, 'A name'), file: x.file || null };
   }) };

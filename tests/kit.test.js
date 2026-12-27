@@ -390,3 +390,43 @@ it('a board keeps what is to be put in order, and refuses nonsense', () => {
   open(game, 0, 0);
   assert.equal(game.clue.stage, 'open');
 });
+it('without a right order, the host picks who gets which place', () => {
+  const { game, people: [a, b, c, d] } = setup({ players: 4, change: (x) => { Object.assign(x.rounds[0].categories[0].clues[0], { reply: 'order', judged: true, items: things('A', 'B', 'C') }); } });
+  g.pick(game, 0, 0);
+  g.show(game, 1000);
+  g.openBuzzers(game, 1000);
+  assert.throws(() => g.markPlaces(game, [a.id]));
+  for (const p of [a, b, c]) g.sendIn(game, p, { files: [], order: [2, 0, 1] }, 2000);
+  assert.equal(g.view(game, { host: true }).clue.right, undefined);
+  assert.throws(() => g.markByCloseness(game));
+  for (const bad of [undefined, [], [a.id, a.id], [d.id], ['p99']]) assert.throws(() => g.markPlaces(game, bad), /first/);
+  g.markPlaces(game, [c.id, a.id]);
+  assert.deepEqual([a, b, c, d].map((p) => game.scores[p.id] ?? 0), [50, 0, 100, 0]);
+  assert.equal(game.turn, c.id);
+  g.markPlaces(game, [b.id, c.id, a.id]); // a change of mind
+  assert.deepEqual([a, b, c].map((p) => game.scores[p.id]), [0, 100, 50]);
+  g.reveal(game, 3000);
+  assert.equal(g.view(game, { you: a.id }).clue.right, undefined);
+});
+it('places also go for text answers, and for wagers in the final', () => {
+  const { game, people } = setup({ players: 6, change: (x) => { x.rounds[0].categories[0].clues[0].reply = 'text'; x.final = { ...emptyFinal(), question: words('Rank'), reply: 'order', judged: true, items: things('A', 'B', 'C') }; } });
+  g.pick(game, 0, 0);
+  g.show(game, 1000);
+  g.openBuzzers(game, 1000);
+  g.sendIn(game, people[1], { text: 'one', files: [] }, 2000);
+  g.markPlaces(game, [people[1].id]);
+  assert.equal(game.scores[people[1].id], 100);
+  g.close(game);
+  for (const p of people) game.scores[p.id] = 1000;
+  g.startFinal(game);
+  for (const p of people) g.wager(game, p, 100);
+  g.finalQuestion(game);
+  g.show(game, 1000);
+  for (const p of people.slice(0, 5)) g.write(game, p, [0, 1, 2]);
+  assert.throws(() => g.markPlaces(game, [people[0].id])); // still writing
+  g.lockFinal(game, true);
+  assert.throws(() => g.markPlaces(game, [people[5].id])); // sent nothing
+  g.markPlaces(game, people.slice(0, 5).map((p) => p.id).reverse());
+  assert.deepEqual(people.map((p) => game.scores[p.id]), [900, 950, 1000, 1050, 1100, 900]);
+  assert.equal(cleanBoard(game.board).final.judged, true);
+});

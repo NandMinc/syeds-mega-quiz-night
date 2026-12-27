@@ -76,7 +76,7 @@ export async function importDeck(file, { say = () => {}, signal } = {}) {
     setSlides(clue, 'answer', await make(x.answer));
     if (wantsOrder(x.question.map((i) => slides[i].words.join(' ')).join(' '))) {
       const { items, known } = itemsFrom(slidesOf(clue, 'question'), slidesOf(clue, 'answer'), LIMITS.items);
-      if (items.length) { Object.assign(clue, { reply: 'order', items: items.map((y) => ({ ...y, name: y.name.slice(0, LIMITS.item) })) }); (known ? sorted : unsorted).push(slides[x.question[0]].n); }
+      if (items.length) { Object.assign(clue, { reply: 'order', ...(!known && { judged: true }), items: items.map((y) => ({ ...y, name: y.name.slice(0, LIMITS.item) })) }); (known ? sorted : unsorted).push(slides[x.question[0]].n); }
     }
     if (/[*?!]/.test(x.label)) clue.question.notes = `On the board: ${x.label}\n${clue.question.notes ?? ''}`.trim();
     return clue;
@@ -123,7 +123,7 @@ export async function importDeck(file, { say = () => {}, signal } = {}) {
   if (stars) notes.push(`${stars} squares had a mark, like 1000*. The board shows only the points; the mark is in the host’s notes.`);
   if (sendIns) notes.push(`${sendIns} ${sendIns === 1 ? 'question asks' : 'questions ask'} for a picture, so players send one in there instead of buzzing. You can change that in the question.`);
   if (sorted.length) notes.push(`Players put things in order for the ${sorted.length === 1 ? 'question' : 'questions'} on ${list(sorted)}. The right order comes from the answer’s slide, so check it.`);
-  if (unsorted.length) notes.push(`Players put things in order for the ${unsorted.length === 1 ? 'question' : 'questions'} on ${list(unsorted)}, but the right order wasn’t clear. Set it in the question.`);
+  if (unsorted.length) notes.push(`Players put things in order for the ${unsorted.length === 1 ? 'question' : 'questions'} on ${list(unsorted)}, but the right order wasn’t clear, so the host picks who did best. You can set an order in the question instead.`);
   if (plan.left.length) notes.push(`Left out, as nothing leads to them: ${list(plan.left.map((i) => slides[i].n))}.`);
   for (const [what, on] of missed) notes.push(`${what}: ${list(on)}.`);
   return { id, questions: cells.filter((x) => x.question.length).length, rounds: clean.rounds.length, intro: clean.intro?.length ?? 0, final: Boolean(clean.final), notes };

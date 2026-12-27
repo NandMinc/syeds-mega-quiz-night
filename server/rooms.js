@@ -126,6 +126,7 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
     lockFinal: (room, m) => rules.lockFinal(room.game, m.locked === true),
     reply: (room, m) => rules.setReply(room.game, m.kind),
     markSent: (room, m) => rules.markSent(room.game, m.n, m.share),
+    markPlaces: (room, m) => rules.markPlaces(room.game, m.ids),
     markByCloseness: (room) => rules.markByCloseness(room.game),
     mark: (room, m) => rules.mark(room.game, m.id, m.share),
     give: (room, m) => rules.give(room.game, m.id, m.share),

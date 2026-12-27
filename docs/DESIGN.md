@@ -47,6 +47,8 @@ Friends make Jeopardy-style boards and play them together from different places,
 - `clue.reply` `'order'` asks to put `clue.items` in order; the board keeps them in the right order. `clue.mixed` is the shuffle for
   this game, and things are numbered by their place in it, so what players get says nothing. They get the list when they can start: once
   the host opens it, or in the final (`final.reply`) once its last slide is up. `compareOrder` says how close an order is.
+- `judged` means there's no right order: nobody gets `right`, and the host picks who did best (`markPlaces`). That works for everything
+  sent in, text and pictures too. Places give the same as closeness does (`giveOut`).
 - The importer and the editor find things to sort on the slides (`itemsFrom` in `deck.js`): pictures with their captions, in the order of
   the same pictures on the answer's slide.
 - Players have no account: `POST /api/games/CODE/picture` goes by the player's key, only while their picture is asked for. It takes

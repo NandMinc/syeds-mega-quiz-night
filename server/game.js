@@ -390,26 +390,43 @@ export function mark(game, id, share) {
 }
 
 const PLACES = [1, 0.5, 0, -0.5, -1];
+/** What each contestant has sent, their last if it's more: [{ id, n?, order? }] */
+function sentLast(game) {
+  if (game.clue.kind === 'final') return contestants(game).filter(({ id }) => game.final.answers[id]?.length).map(({ id }) => ({ id, order: game.final.answers[id] }));
+  return contestants(game).flatMap(({ id }) => { const x = game.clue.sent?.findLast((y) => y.contestant === id); return x ? [{ id, n: x.n, order: x.order }] : []; });
+}
 /**
- * Marks everyone's order by how close it is. In the final: the closest wins their wager, second half, third nothing, fourth
- * loses half, and the rest all of it. On a question: the closest gets full points and second half. A tie shares the better place.
+ * Marks by place, 0 for first. In the final: first wins their wager, second half, third nothing, fourth loses half, and the rest
+ * all of it. On a question: first gets full points and second half. Whoever has no place comes after those who do.
  */
+function giveOut(game, placed) {
+  if (game.clue.kind === 'final') for (const { id } of contestants(game)) mark(game, id, PLACES[placed.get(id) ?? placed.size] ?? -1);
+  else {
+    for (const { id, n } of sentLast(game)) markSent(game, n, Math.max(0, placed.has(id) ? PLACES[placed.get(id)] ?? 0 : 0));
+    game.turn = [...placed].sort((a, b) => a[1] - b[1])[0][0];
+  }
+}
+const MARKABLE = ['sending', 'question', 'locked', 'answer'];
+/** By how close everyone's order is to the right one. A tie shares the better place. */
 export function markByCloseness(game) {
-  const clue = current(game, 'sending', 'question', 'locked', 'answer');
-  if (!clue.mixed) throw problem("That can't be done right now.", 409);
+  const clue = current(game, ...MARKABLE);
+  if (!clue.mixed || source(game).judged) throw problem("That can't be done right now.", 409);
   const right = rightOrder(game);
-  const isFinal = clue.kind === 'final';
-  const last = isFinal ? contestants(game).map(({ id }) => ({ id, order: game.final.answers[id] })) : contestants(game).map(({ id }) => { const x = clue.sent.findLast((y) => y.contestant === id); return { id, n: x?.n, order: x?.order }; });
-  const close = last.filter((x) => x.order).map((x) => ({ ...x, ...compareOrder(x.order, right) }));
+  const close = sentLast(game).map((x) => ({ ...x, ...compareOrder(x.order, right) }));
   if (!close.length) throw problem('Nobody has sent an order yet.', 409);
   const beats = (a, b) => a.off < b.off || (a.off === b.off && a.hits > b.hits);
-  for (const x of close) {
-    const place = close.filter((y) => beats(y, x)).length;
-    if (isFinal) mark(game, x.id, PLACES[place] ?? -1); else markSent(game, x.n, Math.max(0, PLACES[place] ?? 0));
-  }
-  if (isFinal) for (const x of last) if (!x.order) mark(game, x.id, PLACES[close.length] ?? -1);
-  if (!isFinal) game.turn = [...close].sort((a, b) => (beats(a, b) ? -1 : beats(b, a) ? 1 : a.n - b.n))[0].id;
+  close.sort((a, b) => (beats(a, b) ? -1 : beats(b, a) ? 1 : (a.n ?? 0) - (b.n ?? 0)));
+  giveOut(game, new Map(close.map((x) => [x.id, close.filter((y) => beats(y, x)).length])));
   say(game, 'Marked by who came closest');
+}
+/** The host says who did best: `ids` from first place on. */
+export function markPlaces(game, ids) {
+  const clue = current(game, ...MARKABLE);
+  if (clue.kind ? clue.kind !== 'final' || !['locked', 'answer'].includes(clue.stage) : !clue.sent?.length) throw problem("That can't be done right now.", 409);
+  const sent = new Set(sentLast(game).map((x) => x.id));
+  if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length || !ids.every((id) => sent.has(id))) throw problem('Pick who comes first.');
+  giveOut(game, new Map(ids.map((id, place) => [id, place])));
+  say(game, `${nameOf(game, ids[0])} comes first${ids[1] ? `, ${nameOf(game, ids[1])} second` : ''}`);
 }
 
 // Gimmicks: game.hands is player → [{ card, left }], `left` null for a card that never runs out
@@ -538,7 +555,7 @@ function orderView(game, host) {
   const started = clue.kind === 'final'
     ? ['locked', 'answer'].includes(clue.stage) || (clue.stage === 'writing' && ((clue.n ?? 0) >= slides(game, 'question').length - 1 || Object.keys(game.final.answers).length > 0))
     : clue.sentFrom !== undefined;
-  return { mixed: undefined, items: host || started ? clue.mixed.map((i, id) => ({ id, ...items[i] })) : null, ...((host || clue.stage === 'answer') && { right: rightOrder(game) }) };
+  return { mixed: undefined, items: host || started ? clue.mixed.map((i, id) => ({ id, ...items[i] })) : null, ...((host || clue.stage === 'answer') && !source(game).judged && { right: rightOrder(game) }) };
 }
 export function view(game, { host = false, you = null, online = () => true } = {}) {
   const { clue, board } = game;

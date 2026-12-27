@@ -82,6 +82,33 @@ export async function host(app, code) {
       dialog.showModal();
     } }, h('div.slide-frame', {}, small));
   }
+  /** Everyone's answers side by side, to be clicked from best to worst. */
+  function choosePlaces() {
+    const isFinal = s.clue.kind === 'final';
+    const all = (isFinal ? sheetRows(s, true).rows.filter((x) => x.order || x.answer).map((x) => ({ ...x, text: x.answer, files: [] })) : sentRows(s).rows.filter((x, i, rows) => rows.findLastIndex((y) => y.contestant === x.contestant) === i).map((x) => ({ ...x, id: x.contestant })));
+    const { seq, value } = s.clue;
+    const picked = [];
+    const gets = (x, place) => (isFinal ? ['Wins the wager', 'Wins half', 'Nothing', 'Loses half'][place] ?? 'Loses the wager' : ['Full points', 'Half'][place] ?? 'No points');
+    const ordinal = (n) => `${n}${['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] ?? 'th'}`;
+    const cards = h('div.place-cards');
+    const give = h('button.button.primary', { onclick() { if (s.clue?.seq === seq) send('markPlaces', { ids: picked }); dialog.close(); } }, 'Give the points');
+    const dialog = h('dialog.places', { onclose: () => dialog.remove() }, h('h2', {}, 'Who gets which place?'), h('p', {}, `Click the best one first, then the next. ${isFinal ? 'Whoever you leave out comes after the others.' : `First gets ${value}, second half. You can leave the rest.`}`), cards,
+      h('div.row.end', {}, h('button.button', { onclick: () => dialog.close() }, 'Cancel'), h('button.button', { onclick() { picked.length = 0; draw(); } }, 'Start over'), give));
+    function draw() {
+      const held = cards.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+      give.disabled = !picked.length;
+      cards.replaceChildren(...all.map((x) => {
+        const place = picked.indexOf(x.id);
+        return h('button.place-card', { class: `hue-${x.color}`, 'data-id': x.id, 'aria-pressed': String(place >= 0), onclick() { if (place >= 0) picked.splice(place, 1); else picked.push(x.id); draw(); } },
+          h('div.sent-head', {}, h('strong', {}, x.name), h('span.place-badge', {}, place < 0 ? '' : ordinal(place + 1))), h('small', {}, place < 0 ? 'No place yet' : gets(x, place)),
+          x.text && h('p', {}, x.text), x.files.map((file) => h('img.place-picture', { src: `/media/${file}`, alt: `Sent by ${x.name}` })), orderList(x.sorted));
+      }));
+      if (held) cards.querySelector(`[data-id="${held}"]`)?.focus();
+    }
+    draw();
+    document.body.append(dialog);
+    dialog.showModal();
+  }
   const sent = makeSent((n, share) => send('markSent', { n, share }));
   const sheets = makeSheets((id, share) => send('mark', { id, share }));
   const controls = region('section.controls', (d) => {
@@ -110,6 +137,7 @@ export async function host(app, code) {
         stage === 'question' ? button(d.sent ? 'Take answers again' : 'Let everyone answer', ' ', 'go', () => send('open')) : h('p.waiting.live', {}, `${d.sent} of ${d.of} sent something`),
         button(d.noAnswer ? 'Show everyone’s answers' : 'Show the answer', 'A', stage === 'question' && d.sent ? 'go' : '', () => send('reveal')),
         stage === 'sending' && button('Stop taking answers', 'L', '', () => send('lock'))],
+      (d.kind === 'final' ? d.sorts && ['locked', 'answer'].includes(stage) : d.sent > 0) && button('Choose the places', 'P', d.judged && !d.marked ? 'go' : '', choosePlaces),
       d.sorted && (d.kind === 'final' ? ['locked', 'answer'].includes(stage) : d.sent > 0) && [button('Mark by closeness', 'M', '', () => send('markByCloseness')), h('small', {}, d.kind === 'final' ? 'Closest wins the wager, 2nd half, 3rd nothing, 4th loses half, the rest lose it.' : 'Closest gets full points, 2nd half. You can still change it.')],
       stage === 'question' && !d.reply && !d.allOut && button('Open buzzers', ' ', 'go', () => send('open')),
       stage === 'question' && !d.reply && d.allOut && h('p.waiting', {}, 'Everyone has had a go.'),
@@ -163,7 +191,7 @@ export async function host(app, code) {
         const id = x && [x.kind, s.round, x.c, x.r].join();
         if (x && (x.next || x.n || x.step)) stepped = id; else if (!x) stepped = '';
         controls.set({
-          canSort: x?.canSort, sorted: sortedBy(s, x?.right)?.list.map(({ name, file }) => ({ name, file })), stepped: Boolean(x) && stepped === id, reply: x?.reply, sent: x?.sentBy?.length ?? 0, out: x?.out?.length ?? 0, noAnswer: Boolean(x?.answers?.every(isEmptySlide)),
+          canSort: x?.canSort, sorts: x?.reply === 'order', judged: x?.reply === 'order' && !x.right, sorted: sortedBy(s, x?.right)?.list.map(({ name, file }) => ({ name, file })), stepped: Boolean(x) && stepped === id, reply: x?.reply, sent: x?.sentBy?.length ?? 0, out: x?.out?.length ?? 0, noAnswer: Boolean(x?.answers?.every(isEmptySlide)),
           phase: s.phase, stage: x?.stage, answers: x?.answers, crib: x?.crib, notes: x?.notes, next: x?.next, n: x?.n, count: x?.count, back: Boolean(x?.n || x?.step), buzzer: x?.buzz && playerName(s, x.buzz.player), media: Boolean(x?.media), playing: x?.media?.playing,
           allOut: Boolean(x) && s.players.length > 0 && contestants(s).every((y) => x.out.includes(y.id) || x.blocked?.includes(y.id)), turn: s.turn && nameOf(s, s.turn),
           rounds: s.rounds, round: s.round, nextRound: s.rounds[s.round + 1], hasIntro: s.has.intro, canFinal: s.has.final && !Object.values(s.final?.sheets ?? {}).some((y) => y.share !== undefined),

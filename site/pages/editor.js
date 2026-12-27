@@ -282,7 +282,7 @@ export async function editor(app, id) {
         const kinds = isFinal ? [['', 'Write an answer'], ['order', REPLIES.order]] : Object.entries(REPLIES);
         const fill = (always) => {
           const found = itemsFrom(slidesOf(clue, 'question'), slidesOf(clue, 'answer'), LIMITS.items);
-          if (found.items.length) { clue.items = found.items.map((x) => ({ ...x, name: x.name.slice(0, LIMITS.item) })); toast(found.known ? 'Filled in from your slides, in the answer’s order. Check it.' : 'Filled in from your slides. Now put them in the right order.'); } else if (always) toast('There are fewer than three pictures on these slides.', true);
+          if (found.items.length) { clue.items = found.items.map((x) => ({ ...x, name: x.name.slice(0, LIMITS.item) })); if (found.known) delete clue.judged; else clue.judged = true; toast(found.known ? 'Filled in from your slides, in the answer’s order. Check it.' : 'Filled in from your slides. Their right order isn’t clear, so you pick who did best in the game.'); } else if (always) toast('There are fewer than three pictures on these slides.', true);
         };
         const choose = h('select', { onchange() {
           if (this.value) clue.reply = this.value; else delete clue.reply;
@@ -313,7 +313,7 @@ export async function editor(app, id) {
             h('div.nudge', {}, h('button', { type: 'button', disabled: i === 0, 'aria-label': `Move ${name} up`, onclick() { clue.items.splice(i - 1, 0, ...clue.items.splice(i, 1)); again(i - 1, '↑'); } }, '↑'), h('button', { type: 'button', disabled: i === clue.items.length - 1, 'aria-label': `Move ${name} down`, onclick() { clue.items.splice(i + 1, 0, ...clue.items.splice(i, 1)); again(i + 1, '↓'); } }, '↓'), h('button', { type: 'button', 'aria-label': `Remove ${name}`, onclick() { clue.items.splice(i, 1); again(); } }, '×')));
         }));
         sortable(list, () => { const next = [...list.children].map((x) => clue.items[Number(x.dataset.at)]); if (next.some((x, i) => x !== clue.items[i])) { clue.items = next; again(); } });
-        return h('div.field', {}, h('span', {}, 'In the right order, first to last'), list, h('div.row', {},
+        return h('div.field', {}, h('label.tick', {}, h('input', { type: 'checkbox', checked: clue.judged === true, onchange() { if (this.checked) clue.judged = true; else delete clue.judged; again(); } }), 'No right order: the host picks who did best'), h('span', {}, clue.judged ? 'Things to put in order' : 'In the right order, first to last'), list, h('div.row', {},
           h('button.button', { type: 'button', disabled: clue.items.length >= LIMITS.items, onclick() { clue.items.push({ name: '', file: null }); again(); [...dialog.querySelectorAll('.edit-order input[type=text]')].at(-1)?.focus(); } }, 'Add'),
           h('button.button', { type: 'button', async onclick() { if (itemsOf(clue).length && !await ask('Fill in from the slides?', { text: 'This replaces the list.', yes: 'Fill in' })) return; fill(true); again(); } }, 'Fill in from the slides')));
       }
