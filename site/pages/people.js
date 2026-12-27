@@ -15,7 +15,7 @@ export async function people() {
           await copy(fresh, 'New invite link copied');
         }) }, 'Replace link'))),
       h('p.hint', {}, 'Anyone who opens the link and signs in with Google can make and host boards. Players don’t need it.'),
-      all.length > 0 && h('ul.makers-list', {}, all.map(person)));
+      all.length ? h('ul.makers-list', {}, all.map(person)) : h('p.hint', {}, 'Nobody has joined yet.'));
   }
   function person({ id, email, allowed, boards, bytes }) {
     const set = async (value) => { await api(`/api/people/${id}`, { method: 'PUT', body: { allowed: value } }); await refresh(); };
