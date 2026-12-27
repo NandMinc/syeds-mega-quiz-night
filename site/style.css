@@ -181,6 +181,16 @@ kbd { padding: .05rem .45rem; border-radius: 6px; font: 700 .8rem var(--body); b
 
 .table.wide { grid-template-columns: minmax(0, 1fr); }
 
+/* Final round, gimmicks, points by hand */
+.cover-value.long { font-size: 9cqw; text-align: center; }
+.pick { display: grid; gap: .6rem; padding: 1.5rem; max-height: 80dvh; overflow: auto; } .pick > .button { justify-content: flex-start; height: auto; white-space: normal; text-align: left; } .pick small { display: block; font-weight: 500; }
+.sheets { display: grid; gap: .6rem; } .sheets:empty { display: none; } .sheet { display: grid; gap: .5rem; padding: .7rem .9rem; border-left: 8px solid var(--tile); border-radius: 12px; background: var(--night-2); } .sheet p { font-weight: 700; overflow-wrap: anywhere; white-space: pre-wrap; }
+.final .panel { gap: .7rem; } .final input { font: 400 1.6rem/1.2 var(--display); }
+.hand { display: grid; gap: .5rem; } .hand:empty { display: none; } .gimmick { display: grid; gap: .15rem; padding: .7rem .9rem; border: 0; border-radius: var(--round); text-align: left; color: var(--ink); background: #5cc8ff; box-shadow: 0 4px 0 #1a7fb3; } .gimmick.class { background: #dd97ff; box-shadow: 0 4px 0 #8c46ae; } .gimmick strong { display: flex; justify-content: space-between; gap: .75rem; font: 400 1.15rem/1.2 var(--display); } .gimmick strong small { font: 700 .8rem var(--body); color: inherit; } .gimmick span { font-size: .9rem; line-height: 1.3; } .gimmick:disabled { opacity: .6; cursor: default; } .gimmick.class:disabled { opacity: 1; } .gimmick[aria-pressed=true] { outline: 4px solid var(--gold); outline-offset: 2px; } .gimmick[aria-pressed=true] strong::after { content: 'Yours'; }
+.by-hand ul, .hands ul { display: grid; gap: .6rem; margin-top: .6rem; } .by-hand li > span { font-weight: 700; } .by-hand .button { padding-inline: .7rem; } summary { cursor: pointer; font-weight: 700; } .hands { display: grid; gap: .5rem; } .hands .row { margin-top: .25rem; } .button.dark[aria-pressed=true] { color: var(--ink); background: var(--gold); } .gimmick-list { display: grid; gap: .3rem; }
+.toast.roll { font: 400 2.6rem/1.1 var(--display); color: var(--ink); background: var(--gold); } .toast.card { color: var(--ink); background: #5cc8ff; }
+.free-line.off { visibility: hidden; } .av.only-sound iframe { position: absolute; inset: 0; opacity: 0; } .av.only-sound:not(.follows) iframe, .av.only-sound.needs-tap iframe { opacity: 1; } .av.only-sound:not(.follows) iframe { inset: auto 0 0; height: 45%; }
+
 /* The buzzer */
 .buzzer { flex: none; width: 100%; padding: 0 0 1.5rem; border: 0; border-radius: 28px; background: linear-gradient(#0000 45%, var(--night-3) 45%); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
 .dome { display: grid; place-content: center; justify-items: center; gap: .3rem; height: 13.5rem; margin: 0 1.25rem; padding: 1.5rem 1.5rem .75rem; border-radius: 50% 50% 18px 18px / 68% 68% 14px 14px; color: #cdc4ea; background: #4a3f6d; box-shadow: 0 12px 0 #2b2246, inset 0 14px 0 #ffffff14; } .dome strong { font: 400 2.3rem/1 var(--display); text-align: center; overflow-wrap: anywhere; } .dome span { font-size: .95rem; font-weight: 600; text-align: center; line-height: 1.2; }

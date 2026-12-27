@@ -1,15 +1,18 @@
 // What a board is. Used by the server, which checks every board saved, and by the editor.
 //
-// board  = { title, rounds: [{ type: 'grid', categories: [{ name, clues: [clue] }] }] }
+// board  = { title, rounds: [{ type: 'grid', name?, categories: [{ name, clues: [clue] }] }], intro?: [slide], final?, cards?: [card] }
+// final  = { name, cap, question, answer, more? }   (`cap`: what everyone may wager, however few points they have)
+// card   = an item or class the maker made up (cards.js)
 // clue   = { value, question: slide, answer: slide, more?: { question: [slide], answer: [slide] } }   (`more`: the slides after the first)
 // slide  = { layout, text, media }, or one from the advanced editor (free.js)
-// media  = null | { kind: 'image' | 'audio' | 'video', file } | { kind: 'youtube', id, start, end }
+// media  = null | { kind: 'image' | 'audio' | 'video', file } | { kind: 'youtube', id, start, end, sound? }   (`sound`: only heard. `wait` on any but an image: the host starts it)
 //
-// `rounds` is a list, and each has a type, so a final round or a second board can be added without changing saved boards.
+// Rounds are played in order. Points are what they say: a second board worth double has double points in it.
 
+import { cleanCards } from './cards.js';
 import { cleanFree, freeWords, isEmptyFree, MOST } from './free.js';
 
-export const LIMITS = { title: 80, category: 60, text: 600, categories: 8, rows: 8, value: 100_000 };
+export const LIMITS = { title: 80, category: 60, text: 600, categories: 8, rows: 8, value: 100_000, rounds: 4, cap: 1_000_000 };
 
 /** The slide layouts, and the media each can hold. */
 export const LAYOUTS = {
@@ -17,13 +20,16 @@ export const LAYOUTS = {
   image: { name: 'Image', media: ['image'] },
   split: { name: 'Text + image', media: ['image'] },
   video: { name: 'Video', media: ['video', 'youtube'] },
-  audio: { name: 'Audio', media: ['audio'] },
+  audio: { name: 'Audio', media: ['audio', 'youtube'] },
 };
 
 export const emptySlide = () => ({ layout: 'text', text: '', media: null });
 export const emptyClue = (value) => ({ value, question: emptySlide(), answer: emptySlide() });
 export const emptyCategory = (values) => ({ name: '', clues: values.map(emptyClue) });
-export const emptyBoard = (title = 'Untitled board') => ({ title, rounds: [{ type: 'grid', categories: Array.from({ length: 5 }, () => emptyCategory([100, 200, 300, 400, 500])) }] });
+export const emptyRound = (values = [100, 200, 300, 400, 500], columns = 5) => ({ type: 'grid', categories: Array.from({ length: columns }, () => emptyCategory(values)) });
+export const emptyBoard = (title = 'Untitled board') => ({ title, rounds: [emptyRound()] });
+export const emptyFinal = () => ({ name: '', cap: 1000, question: emptySlide(), answer: emptySlide() });
+export const roundName = (board, n) => board.rounds[n].name || `Board ${n + 1}`;
 
 export const isEmptySlide = (slide) => (slide.layout === 'free' ? isEmptyFree(slide) : !slide.text.trim() && !slide.media);
 /** All slides of a clue's 'question' or 'answer', in order. There's always at least one. */
@@ -38,7 +44,7 @@ export const mediaOf = (slide) => (slide.layout === 'free' ? [slide.bgMedia, ...
 /** A slide in words, for lists and for the host. */
 export function slideWords(slide) {
   const written = slide.layout === 'free' ? freeWords(slide) : slide.text.trim();
-  return written || { image: 'Image', audio: 'Audio', video: 'Video', youtube: 'YouTube video' }[mediaOf(slide)[0]?.kind] || '';
+  return written || { image: 'Image', audio: 'Audio', video: 'Video', youtube: mediaOf(slide)[0]?.sound ? 'YouTube sound' : 'YouTube video' }[mediaOf(slide)[0]?.kind] || '';
 }
 /** A clue without a question can't be played. */
 export const isPlayable = (clue) => slidesOf(clue, 'question').some((slide) => !isEmptySlide(slide));
@@ -84,28 +90,41 @@ function cleanMore(more) {
 }
 function cleanMedia(media, kinds) {
   if (!isObject(media) || !kinds.includes(media.kind)) return null;
+  const wait = media.wait === true && media.kind !== 'image' ? { wait: true } : {};
   if (media.kind === 'youtube') {
     if (!/^[\w-]{11}$/.test(media.id)) throw wrong("That isn't a YouTube video.");
     const [start, end] = [seconds(media.start), seconds(media.end)];
-    return { kind: 'youtube', id: media.id, start, end: end > start ? end : 0 };
+    return { kind: 'youtube', id: media.id, start, end: end > start ? end : 0, ...(kinds.includes('audio') ? { sound: true } : {}), ...wait };
   }
   if (typeof media.file !== 'string' || !FILE.test(media.file)) throw wrong('A slide has an unknown file.');
-  return { kind: media.kind, file: media.file };
+  return { kind: media.kind, file: media.file, ...wait };
 }
 
 /** A copy with only what belongs in a board, or an error saying what's wrong with it. */
 export function cleanBoard(board) {
-  if (!isObject(board) || !Array.isArray(board.rounds) || board.rounds.length !== 1) throw wrong("That isn't a board.");
-  const [round] = board.rounds;
+  if (!isObject(board) || !Array.isArray(board.rounds) ) throw wrong("That isn't a board.");
+  if (board.rounds.length < 1 || board.rounds.length > LIMITS.rounds) throw wrong(`A game has 1 to ${LIMITS.rounds} boards.`);
+  const intro = board.intro ?? [];
+  if (!Array.isArray(intro) || intro.length > MOST.slides) throw wrong(`There are at most ${MOST.slides} rules slides.`);
+  const cards = cleanCards(board.cards, { wrong, text });
+  return {
+    title: text(board.title, LIMITS.title, 'The title').trim() || 'Untitled board', rounds: board.rounds.map(cleanRound),
+    ...(intro.length ? { intro: intro.map(cleanSlide) } : {}), ...(board.final ? { final: cleanFinal(board.final) } : {}), ...(cards.length ? { cards } : {}),
+  };
+}
+function cleanFinal(final) {
+  if (!isObject(final) || !Number.isInteger(final.cap) || final.cap < 0 || final.cap > LIMITS.cap) throw wrong(`The most anyone may wager is a whole number up to ${LIMITS.cap}.`);
+  return { name: text(final.name, LIMITS.category, 'The final round’s name'), cap: final.cap, question: cleanSlide(final.question), answer: cleanSlide(final.answer), ...cleanMore(final.more) };
+}
+function cleanRound(round) {
   if (!isObject(round) || round.type !== 'grid' || !Array.isArray(round.categories)) throw wrong("That isn't a board.");
   const { categories } = round;
   const rows = categories[0]?.clues?.length;
   if (categories.length < 1 || categories.length > LIMITS.categories) throw wrong(`A board has 1 to ${LIMITS.categories} categories.`);
   if (!(rows >= 1 && rows <= LIMITS.rows)) throw wrong(`A category has 1 to ${LIMITS.rows} clues.`);
+  const name = round.name === undefined ? '' : text(round.name, LIMITS.category, 'A board’s name').trim();
   return {
-    title: text(board.title, LIMITS.title, 'The title').trim() || 'Untitled board',
-    rounds: [{
-      type: 'grid',
+      type: 'grid', ...(name ? { name } : {}),
       categories: categories.map((category) => {
         if (!isObject(category) || !Array.isArray(category.clues) || category.clues.length !== rows) throw wrong('Every category needs the same number of clues.');
         return {
@@ -116,6 +135,5 @@ export function cleanBoard(board) {
           }),
         };
       }),
-    }],
   };
 }

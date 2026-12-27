@@ -1,6 +1,6 @@
 // Draws slides from the advanced editor (shared/free.js): in games, in previews and in the editor itself. Everything is sized in
 // `--u`, a 1280th of the slide's width, so it looks the same at any size.
-import { FONTS, GRADIENTS, SHEET } from '/shared/free.js';
+import { FONTS, GRADIENTS, SHEET, startOf } from '/shared/free.js';
 import { h } from './dom.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -44,7 +44,7 @@ function outline(shape, w, hh, sw) {
 // Text. Each run is a span that carries what's special about it in data-f, so that the editor can read it back after typing.
 
 export function drawWords(el, paras) {
-  el.replaceChildren(...(paras.length ? paras : [{ list: false, runs: [] }]).map((p) => h('div.free-line', { 'data-list': p.list ? '1' : null }, p.runs.map(({ t, ...f }) => {
+  el.replaceChildren(...(paras.length ? paras : [{ list: false, runs: [] }]).map((p) => h('div.free-line', { class: p.off ? 'off' : '', 'data-list': p.list ? '1' : null, 'data-step': p.step ? String(p.step) : null }, p.runs.map(({ t, ...f }) => {
     if (!Object.keys(f).length) return t;
     const span = h('span', { 'data-f': JSON.stringify(f) }, t);
     const s = span.style;
@@ -66,7 +66,7 @@ function lettering(s, o) {
 const icon = (path) => drawing(24, 24, { d: path });
 const ICONS = { image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9h.01', video: 'M4 6h11v12H4zM15 11l5-3v8l-5-3', youtube: 'M7 5v14l11-7z', audio: 'M9 18V6l10-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M19 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0' };
 const EMPTY = { image: 'Add a picture', video: 'Add a video', audio: 'Add a sound' };
-const NAMES = { video: 'Video', youtube: 'YouTube video', audio: 'Sound' };
+const nameOf = (media) => (media.sound || media.kind === 'audio' ? 'Sound' : media.kind === 'youtube' ? 'YouTube video' : 'Video');
 
 /**
  * A sheet that `draw(slide)` fills, changing only what's different. `still` shows a sign where a sound or video goes, and
@@ -119,7 +119,7 @@ export function makeSheet({ still = false, editing = false, play = null } = {}) 
       if (node.media === now) return;
       node.media = now;
       node.player?.destroy();
-      if (still || editing) { node.player = null; box.replaceChildren(h('div.free-sign', { class: o.type }, icon(ICONS[o.media.kind]), h('span', {}, NAMES[o.media.kind]))); return; }
+      if (still || editing) { node.player = null; box.replaceChildren(h('div.free-sign', { class: o.type }, icon(ICONS[o.media.sound ? 'audio' : o.media.kind]), h('span', {}, nameOf(o.media)))); return; }
       node.player = play(o.media);
       loading.push(node.player.ready);
       box.replaceChildren(h('div.slide-media', { class: `kind-${o.media.kind}` }, node.player.el));
@@ -133,7 +133,7 @@ export function makeSheet({ still = false, editing = false, play = null } = {}) 
       slide.objs.forEach((o, i) => {
         let node = nodes.get(o.id);
         if (!node) nodes.set(o.id, node = { el: h(`div.free-obj.free-${o.type}`, { 'data-id': o.id, class: before && play ? 'free-coming' : '' }) });
-        node.step = o.step;
+        node.starts = startOf(o);
         node.start = o.media?.start ?? 0;
         Object.assign(node.el.style, { left: across(o.x), top: down(o.y), width: across(o.w), height: down(o.h), opacity: o.opacity, transform: o.r ? `rotate(${o.r}deg)` : '', filter: o.shadow ? `drop-shadow(0 ${units(8)} ${units(10)} #0009)` : '' });
         const { x, y, r, opacity, step, ...look } = o;
@@ -159,10 +159,11 @@ export function makeFree(slide, play) {
     update: sheet.draw,
     /** Everything shares one clock. Something that came in at a later click started at `from` on it. */
     follow(media, now) {
-      for (const { player, step, start } of sheet.nodes.values()) {
+      for (const { player, starts, start } of sheet.nodes.values()) {
         if (!player) continue;
-        const since = media ? media.pos - (media.from?.[step] ?? 0) : 0;
-        player.follow(media && { playing: media.playing, pos: start + Math.max(0, since), at: media.playing && since < 0 ? media.at - since * 1000 : media.at }, now);
+        if (!media || (starts > 0 && media.from?.[starts] === undefined)) { player.follow(media && { playing: false, pos: start, at: media.at }, now); continue; }
+        const since = media.pos - (media.from?.[starts] ?? 0);
+        player.follow({ playing: media.playing, pos: start + Math.max(0, since), at: media.playing && since < 0 ? media.at - since * 1000 : media.at }, now);
       }
     },
     destroy: sheet.destroy,

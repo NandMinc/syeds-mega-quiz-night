@@ -1,8 +1,9 @@
 // The host's page: the lobby, then the board with the controls beside it.
 import { slideWords } from '/shared/board.js';
-import { ask, copy, h, logo, region, toast } from '../lib/dom.js';
+import { DEALS } from '/shared/cards.js';
+import { ask, copy, h, logo, pickOne, region, toast } from '../lib/dom.js';
 import { connect } from '../lib/live.js';
-import { boardData, connection, contestants, makeBoard, makeClue, makeResults, makeScores, nameOf, playerName, scoreData, volumeControl } from '../lib/stage.js';
+import { boardData, connection, contestants, makeBoard, makeClue, makeNews, makeResults, makeScores, makeSheets, nameOf, playerName, scoreData, sheetRows, volumeControl } from '../lib/stage.js';
 
 export async function host(app, code) {
   let s = null;
@@ -41,6 +42,7 @@ export async function host(app, code) {
       ? h('div.teams', {}, d.teams.map((t) => h('div.team', { class: `hue-${t.color}` }, h('div.team-head', {}, h('button.team-name', { title: 'Rename', onclick: async () => { const name = await ask('Team name', { yes: 'Rename', input: { value: t.name, maxLength: 20 } }); if (name?.trim()) send('renameTeam', { team: t.id, name }); } }, t.name), d.teams.length > 2 && h('button.x', { 'aria-label': `Remove ${t.name}`, onclick: () => send('removeTeam', { team: t.id }) }, '×')), h('ul.people', {}, d.players.filter((p) => p.team === t.id).map(person(d))))))
       : d.players.length ? h('ul.people', {}, d.players.map(person(d))) : h('p.hint', {}, 'Names show up here as people join.')),
     h('section.panel', {}, h('h2', {}, 'Rules'), toggle('teams', 'Teams', 'Teammates share a score, and any of them can buzz', d), rules(d)),
+    d.cards.length > 0 && h('section.panel', {}, h('h2', {}, 'Gimmicks'), h('ul.gimmick-list', {}, d.cards.map((x) => h('li', {}, h('strong', {}, x.name), ` ${DEALS[x.deal]}`)))),
     h('button.button.primary.huge', { onclick: async () => { if (d.players.length || await ask('Start without players?', { text: 'They can still join later with the code.', yes: 'Start' })) send('start'); } }, 'Start the game')]);
 
   // Game
@@ -62,18 +64,28 @@ export async function host(app, code) {
   const KEYS = { ' ': 'Space', ArrowRight: '→', ArrowLeft: '←' };
   const button = (label, key, kind, act) => h('button.control', { class: kind, 'data-key': key.toLowerCase(), 'data-keep': label, onclick: act }, h('span', {}, label), h('kbd', {}, KEYS[key] ?? key));
   const inWords = (slides) => slides.map(slideWords).filter(Boolean).join('\n') || 'Nothing written';
+  let byHand = false;
+  const sheets = makeSheets((id, share) => send('mark', { id, share }));
   const controls = region('section.controls', (d) => {
     if (d.phase === 'board') {
       return [h('h2', {}, d.left ? (d.turn ? `${d.turn} picks` : 'Pick a question') : 'That was the last one'), h('p', {}, d.left ? `${d.left} left on the board. Click one to show it to everyone.` : 'Finish the game to show the final scores.'),
-        !d.left && button('Finish the game', 'F', 'go', () => send('finish'))];
+        d.rounds.length > 1 && h('div.row', { role: 'group', 'aria-label': 'Boards' }, d.rounds.map((name, n) => h('button.button.dark', { 'aria-pressed': String(n === d.round), onclick: async () => { if (n !== d.round && (n > d.round && !d.left || await ask(`Go to ${name}?`, { text: 'You can come back to this one.', yes: 'Go' }))) send('round', { n }); } }, name))),
+        d.nextRound && !d.left && button(`On to ${d.nextRound}`, 'B', 'go', () => send('round', { n: d.round + 1 })),
+        d.canFinal && button('Final question', 'Q', !d.left && !d.nextRound ? 'go' : '', async () => { if (!d.left || await ask('Start the final question?', { text: 'Everyone makes a secret wager first.', yes: 'Start' })) send('final'); }),
+        d.hasIntro && button('Show the rules', 'R', '', () => send('intro')),
+        !d.left && !d.nextRound && button('Finish the game', 'F', d.canFinal ? '' : 'go', () => send('finish'))];
     }
     if (d.phase !== 'clue') return null;
     const { stage } = d;
+    if (stage === 'wager') {
+      return [h('h2', {}, 'Wagers'), h('p', {}, `Everyone wagers up to ${d.cap}, or all they have if that’s more.`), h('p.waiting', {}, `${d.wagered} of ${d.of} are in`),
+        button('Show the question', ' ', 'go', async () => { if (d.wagered >= d.of || await ask('Not everyone has wagered', { text: 'Whoever hasn’t plays for nothing.', yes: 'Go on' })) send('finalQuestion'); }), h('button.link', { onclick: () => send('close') }, 'Not yet, back to the board')];
+    }
     return [
-      h('div.crib', {}, h('small', {}, 'Answer'), h('p', {}, inWords(d.answers))),
+      d.kind !== 'intro' && h('div.crib', {}, h('small', {}, 'Answer'), h('p', {}, inWords(d.answers))),
       d.notes && h('div.crib.crib-notes', {}, h('small', {}, 'Your notes'), h('p', {}, d.notes)),
-      (d.next || d.back) && ['question', 'open', 'answer'].includes(stage) && h('div.steps', {}, d.count > 1 && h('small', {}, `Slide ${d.n + 1} of ${d.count}`),
-        d.next && button(d.next === 'part' ? 'Show the next part' : 'Next slide', 'ArrowRight', '', () => send('next')),
+      (d.next || d.back) && ['question', 'open', 'answer', 'info', 'writing', 'locked'].includes(stage) && h('div.steps', {}, d.count > 1 && h('small', {}, `Slide ${d.n + 1} of ${d.count}`),
+        d.next && button({ play: 'Play', part: 'Show the next part', slide: 'Next slide' }[d.next], 'ArrowRight', stage === 'info' ? 'go' : '', () => send('next')),
         d.back && button('Go back', 'ArrowLeft', '', () => send('back'))),
       stage === 'loading' && h('p.waiting', {}, 'Loading on everyone’s devices…'),
       stage === 'question' && !d.allOut && button('Open buzzers', ' ', 'go', () => send('open')),
@@ -82,13 +94,24 @@ export async function host(app, code) {
       stage === 'buzzed' && [h('p.answering', {}, h('strong', {}, d.buzzer), ' is answering'), h('div.pair', {}, button('Right', 'Y', 'right', () => send('judge', { right: true })), button('Wrong', 'N', 'wrong', () => send('judge', { right: false })))],
       ['question', 'open', 'buzzed'].includes(stage) && button('Show the answer', 'A', '', () => send('reveal')),
       stage === 'open' && button('Close buzzers', 'L', '', () => send('lock')),
-      stage === 'answer' && button('Back to the board', ' ', 'go', () => send('close')),
+      stage === 'info' && button('To the board', ' ', d.next ? '' : 'go', () => send('close')),
+      stage === 'writing' && [h('p.waiting.live', {}, `${d.answered} of ${d.of} have written something`), button('Time’s up', ' ', 'go', () => send('lockFinal', { locked: true }))],
+      stage === 'locked' && [h('p', {}, 'Mark the answers below, before or after showing the right one.'), button('Show the answer', 'A', 'go', () => send('reveal')), !d.marked && h('button.link', { onclick: () => send('lockFinal', { locked: false }) }, 'Give them more time')],
+      stage === 'answer' && (d.kind === 'final' ? button('Finish the game', 'F', d.marked >= d.of ? 'go' : '', async () => { if (d.marked >= d.of || await ask('Not every answer is marked', { text: 'Finish anyway?', yes: 'Finish' })) send('finish'); }) : button('Back to the board', ' ', 'go', () => send('close'))),
       d.media && h('div.media-controls', {}, h('small', {}, 'Playback, for everyone'), h('div.row', {},
         h('button.button.dark', { onclick: () => send('media', { action: d.playing ? 'pause' : 'play' }) }, d.playing ? 'Pause' : 'Play'),
         h('button.button.dark', { onclick: () => send('media', { action: 'skip', pos: -5 }) }, 'Back 5 s'), h('button.button.dark', { onclick: () => send('media', { action: 'restart' }) }, 'Restart'))),
-      stage !== 'answer' && h('button.link', { onclick: () => send('close', { played: false }) }, 'Picked by mistake? Put it back')];
+      !d.kind && stage !== 'loading' && h('details.by-hand', { open: byHand, ontoggle() { byHand = this.open; } }, h('summary', {}, 'Points by hand'), h('ul', {}, d.people.map((x) => h('li', {}, h('span', {}, x.name), h('div.row', {},
+        [[1, '+'], [0.5, '+'], [-0.5, '−'], [-1, '−']].map(([share, sign]) => { const n = Math.round(d.value * Math.abs(share)); return h('button.button.dark', { 'aria-label': `${sign === '+' ? 'Give' : 'Take'} ${n}: ${x.name}`, onclick: () => send('give', { id: x.id, share }) }, `${sign}${n}`); })))))),
+      ['question', 'open'].includes(stage) && h('button.link', { onclick: async () => { const id = await pickOne('Who answers?', s.players.filter((p) => !s.settings.teams || p.team).map((p) => ({ value: p.id, name: p.name })), 'They answer now, without buzzing.'); if (id) send('call', { player: id }); } }, 'Let someone answer without buzzing'),
+      !d.kind && stage !== 'answer' && h('button.link', { onclick: () => send('close', { played: false }) }, 'Picked by mistake? Put it back')];
   });
-  const more = region('details.more', (d) => [h('summary', {}, 'Rules and players'), rules(d), h('ul.people', {}, d.players.map(person(d)))]);
+  const more = region('details.more', (d) => [h('summary', {}, 'Rules, players, dice'), rules(d),
+    h('div.row', {}, [[2, 'Flip a coin'], [6, 'Roll a die'], [20, 'Roll 20 sides']].map(([sides, name]) => h('button.button.dark', { onclick: () => send('roll', { sides }) }, name)), h('button.button.dark', { onclick: () => send('drawPlayer') }, 'Random player')),
+    h('ul.people', {}, d.players.map(person(d))),
+    d.cards.length > 0 && h('div.hands', {}, h('h3', {}, 'Who has what'), h('ul', {}, d.players.map((p) => h('li', {}, h('strong', {}, p.name), h('div.row', {},
+      p.hand.map(({ card, left }) => ({ card: d.cards.find((x) => x.id === card), left })).filter((x) => x.card).map(({ card, left }) => h('button.button.dark', { title: 'Take it away, or give one more use', onclick: async () => { const add = await pickOne(`${p.name}: ${card.name}`, [{ value: 'more', name: 'One more use' }, { value: 'less', name: 'Take it away' }], card.text); if (add) send('giveCard', { player: p.id, card: card.id, add: add === 'more' }); } }, left === null ? card.name : `${card.name} (${left})`)),
+      h('button.button.dark', { 'aria-label': `Give ${p.name} something`, onclick: async () => { const card = await pickOne(`Give ${p.name}`, d.cards.map((x) => ({ value: x.id, name: x.name, about: x.text }))); if (card) send('giveCard', { player: p.id, card, add: true }); } }, '+'))))))]);
   const over = region('section.controls', () => [h('h2', {}, 'Game over'), h('button.control.go', { onclick: () => { location.href = '/'; } }, 'Back to your boards'), h('button.control', { onclick: () => send('resume') }, 'Return to the board')]);
 
   const stage = h('div.stage');
@@ -96,10 +119,12 @@ export async function host(app, code) {
   const table = h('main.table', {}, stage, side);
   const put = (parent, ...children) => { if (parent.childNodes.length !== children.length || children.some((x, i) => parent.childNodes[i] !== x)) parent.replaceChildren(...children); };
   let laid;
+  const news = makeNews();
 
   function render() {
+    news(s);
     top.set({ title: s.title, phase: s.phase });
-    const people = { settings: s.settings, teams: s.teams, players: s.players };
+    const people = { settings: s.settings, teams: s.teams, players: s.players, cards: s.cards };
     if (s.phase === 'lobby') lobby.set(people);
     else {
       more.set(people);
@@ -109,13 +134,18 @@ export async function host(app, code) {
         const x = s.clue;
         controls.set({
           phase: s.phase, stage: x?.stage, answers: x?.answers, notes: x?.notes, next: x?.next, n: x?.n, count: x?.count, back: Boolean(x?.n || x?.step), buzzer: x?.buzz && playerName(s, x.buzz.player), media: Boolean(x?.media), playing: x?.media?.playing,
-          allOut: Boolean(x) && s.players.length > 0 && contestants(s).every((y) => x.out.includes(y.id)), turn: s.turn && nameOf(s, s.turn),
+          allOut: Boolean(x) && s.players.length > 0 && contestants(s).every((y) => x.out.includes(y.id) || x.blocked?.includes(y.id)), turn: s.turn && nameOf(s, s.turn),
+          rounds: s.rounds, round: s.round, nextRound: s.rounds[s.round + 1], hasIntro: s.has.intro, canFinal: s.has.final && !Object.values(s.final?.sheets ?? {}).some((y) => y.share !== undefined),
+          kind: x?.kind, value: x?.value, cap: x?.cap, of: contestants(s).length, people: x ? contestants(s).map(({ id, name }) => ({ id, name })) : null,
+          ...(x?.kind === 'final' && { wagered: s.final.wagered.length, answered: s.final.answered.length, marked: Object.values(s.final.sheets).filter((y) => y.share !== undefined).length }),
           left: s.board.flatMap((c) => c.clues).filter((y) => !y.used && !y.empty).length,
         });
         board.set(boardData(s));
         put(stage, s.phase === 'clue' ? clue.el : board.el);
         clue.update(s);
-        put(side, controls.el, scores.el, more.el);
+        const marking = x?.kind === 'final' && ['locked', 'answer'].includes(x.stage);
+        if (marking) sheets.set(sheetRows(s, true));
+        put(side, controls.el, ...(marking ? [sheets.el] : []), scores.el, more.el);
       }
     }
     const layout = s.phase === 'lobby' ? 'lobby' : 'table';

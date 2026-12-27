@@ -2,16 +2,16 @@
 // field, and by the pages, which draw them (site/lib/free.js).
 //
 // free slide = { layout: 'free', text: '', media: null, bg, bgMedia, objs: [obj], notes }   (`notes` are for the host only)
-// obj        = { id, type, x, y, w, h, r, opacity, step, shadow, lock, g, ...by type }      (`step`: shown at the host's nth click)
+// obj        = { id, type, x, y, w, h, r, opacity, step, until?, shadow, lock, g, ...by type }   (comes in at the host's click `step`, goes at `until`)
 //   box        { shape, fill, stroke, sw, dash, paras, font, size, color, bold, italic, underline, align, valign, lead }
 //   line       { stroke, sw, dash, head }
 //   image      { media, fit, zoom, px, py, bright, blur, gray, flipX, flipY, mask, stroke, sw }
-//   video, audio { media }
+//   video, audio { media, play? }                                                          (`play`: the click that starts it)
 //   table      { cells: [[text]], font, size, color, fill, stroke, headRow }
-// paras      = [{ list, runs: [{ t, b, i, u, s, size, color, font }] }]   (a run says only what differs from its box)
+// paras      = [{ list, step?, runs: [{ t, b, i, u, s, size, color, font }] }]   (a run says only what differs from its box)
 
 export const SHEET = { w: 1280, h: 720 };
-export const MOST = { slides: 10, objs: 60, steps: 9, paras: 60, runs: 200, words: 2000, notes: 2000, rows: 12, columns: 8, cell: 200 };
+export const MOST = { slides: 10, objs: 60, steps: 30, paras: 60, runs: 200, words: 2000, notes: 2000, rows: 12, columns: 8, cell: 200 };
 export const FONTS = {
   title: { name: 'Lilita', css: "Lilita, 'Arial Rounded MT Bold', system-ui, sans-serif" },
   text: { name: 'Figtree', css: 'Figtree, system-ui, sans-serif' },
@@ -25,6 +25,14 @@ export const GRADIENTS = {
 };
 export const SHAPES = { rect: 'Rectangle', round: 'Rounded', ellipse: 'Circle', triangle: 'Triangle', diamond: 'Diamond', star: 'Star', bubble: 'Speech bubble', arrow: 'Block arrow' };
 export const BG = '#2a2147';
+
+/** The clicks at which something happens on a slide, in order. */
+export const stepsOf = (slide) => (slide.layout === 'free' ? [...new Set(slide.objs.flatMap((o) => [o.step, o.until, o.play, ...(o.paras ?? []).map((p) => p.step)]))].filter((n) => n > 0).sort((a, b) => a - b) : []);
+/** What a slide shows after click `step`. Lines still to come keep their room, but not their words. */
+export const atStep = (slide, step) => ({ ...slide, objs: slide.objs.filter((o) => o.step <= step && !(o.until <= step)).map((o) => (o.paras?.some((p) => p.step > step)
+  ? { ...o, paras: o.paras.map((p) => (p.step > step ? { ...p, off: true, runs: p.runs.map((r) => ({ ...r, t: r.t.replace(/\S/gu, 'n') })) } : p)) } : o)) });
+/** The click that starts a sound or video. */
+export const startOf = (o) => Math.max(o.step, o.play ?? 0);
 
 export const wordsOf = (paras) => paras.map((p) => p.runs.map((r) => r.t).join('')).join('\n');
 export const parasOf = (text) => String(text).split('\n').map((t) => ({ list: false, runs: t ? [{ t }] : [] }));
@@ -51,6 +59,9 @@ function words(value, most, what) {
 /** Only the settings that are on, so saved boards stay small. */
 const flags = (o, ...names) => Object.fromEntries(names.filter((n) => o[n] === true).map((n) => [n, true]));
 
+/** A click, if there is one. */
+const at = (name, o) => { const n = Math.round(number(o[name], 0, MOST.steps, 0)); return n > 0 ? { [name]: n } : {}; };
+
 function cleanRun(run) {
   if (!isObject(run)) throw wrong('A slide has broken text.');
   const clean = { t: words(run.t, MOST.words, 'Slide text').replace(/\n/g, ' ') };
@@ -64,7 +75,7 @@ function cleanParas(paras) {
   if (!Array.isArray(paras) || paras.length > MOST.paras) throw wrong(`A text box holds at most ${MOST.paras} lines.`);
   const clean = paras.map((p) => {
     if (!isObject(p) || !Array.isArray(p.runs) || p.runs.length > MOST.runs) throw wrong('A slide has broken text.');
-    return { list: p.list === true, runs: p.runs.map(cleanRun).filter((r) => r.t) };
+    return { list: p.list === true, ...at('step', p), runs: p.runs.map(cleanRun).filter((r) => r.t) };
   });
   if (wordsOf(clean).length > MOST.words) throw wrong(`A text box holds at most ${MOST.words} characters.`);
   return clean;
@@ -80,11 +91,11 @@ const TYPES = {
   }),
   line: (o) => ({ stroke: color(o.stroke, '#ffffff'), sw: number(o.sw, 1, 60, 8), ...flags(o, 'dash'), head: oneOf(o.head, ['end', 'both'], null) }),
   image: (o, media) => ({
-    media: media(o.media, ['image']), fit: oneOf(o.fit, ['cover', 'contain'], 'cover'), zoom: number(o.zoom, 1, 4, 1), px: number(o.px, 0, 100, 50), py: number(o.py, 0, 100, 50),
+    media: media(o.media, ['image']), fit: oneOf(o.fit, ['cover', 'contain', 'fill'], 'cover'), zoom: number(o.zoom, 1, 4, 1), px: number(o.px, 0, 100, 50), py: number(o.py, 0, 100, 50),
     bright: number(o.bright, 0, 2, 1), blur: number(o.blur, 0, 60, 0), ...flags(o, 'gray', 'flipX', 'flipY'), mask: oneOf(o.mask, ['round', 'circle'], null), ...edge(o),
   }),
-  video: (o, media) => ({ media: media(o.media, ['video', 'youtube']) }),
-  audio: (o, media) => ({ media: media(o.media, ['audio']) }),
+  video: (o, media) => ({ media: media(o.media, ['video', 'youtube']), ...at('play', o) }),
+  audio: (o, media) => ({ media: media(o.media, ['audio', 'youtube']), ...at('play', o) }),
   table(o) {
     const { cells } = o;
     const columns = cells?.[0]?.length;
@@ -106,7 +117,7 @@ export function cleanFree(slide, media) {
       ids.add(o.id);
       return {
         id: o.id, type: o.type, x: number(o.x, -4000, 4000), y: number(o.y, -4000, 4000), w: number(o.w, 8, 5000), h: number(o.h, 8, 5000),
-        r: number(o.r, -360, 360, 0), opacity: number(o.opacity, 0.1, 1, 1), step: Math.round(number(o.step, 0, MOST.steps, 0)),
+        r: number(o.r, -360, 360, 0), opacity: number(o.opacity, 0.1, 1, 1), step: Math.round(number(o.step, 0, MOST.steps, 0)), ...at('until', o),
         ...flags(o, 'shadow', 'lock'), ...(typeof o.g === 'string' && /^[\w-]{1,16}$/.test(o.g) ? { g: o.g } : {}), ...TYPES[o.type](o, media),
       };
     }),

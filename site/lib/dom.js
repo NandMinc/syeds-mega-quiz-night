@@ -37,9 +37,10 @@ export function region(tag, build) {
 }
 
 let toasts;
-export function toast(message, bad = false) {
+/** `kind` is true for a problem, or a class for how it looks. */
+export function toast(message, kind = '') {
   toasts ??= document.body.appendChild(h('div.toasts', { role: 'status', popover: 'manual' }));
-  const el = h('div.toast', { class: bad ? 'bad' : '' }, message);
+  const el = h('div.toast', { class: kind === true ? 'bad' : kind }, message);
   toasts.append(el);
   // Showing it again puts it above any dialog that opened since
   toasts.hidePopover();
@@ -75,6 +76,18 @@ export const tryTo = (work) => async (...args) => { try { return await work(...a
 
 export async function copy(text, done = 'Copied') {
   try { await navigator.clipboard.writeText(text); toast(done); } catch { await ask('Copy this', { yes: 'Done', input: { value: text, readOnly: true, maxLength: 500 } }); }
+}
+
+/** One of a list, in a dialog: [{ value, name, about }]. Resolves to its value, or null. */
+export function pickOne(title, options, text = '') {
+  return new Promise((resolve) => {
+    let picked = null;
+    const dialog = h('dialog.ask', { onclose() { dialog.remove(); resolve(picked); } }, h('div.pick', {}, h('h2', {}, title), text && h('p', {}, text),
+      options.map(({ value, name, about }) => h('button.button', { onclick() { picked = value; dialog.close(); } }, h('span', {}, name, about && h('small', {}, about)))),
+      h('div.row.end', {}, h('button.button.quiet', { onclick: () => dialog.close() }, 'Cancel'))));
+    document.body.append(dialog);
+    dialog.showModal();
+  });
 }
 
 export const logo = (small = false) => h('a.logo', { href: '/', class: small ? 'small' : '', 'aria-label': 'Syed’s Mega Quiz Night, start page' },

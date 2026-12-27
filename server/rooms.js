@@ -51,6 +51,11 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
 
   function pick(room, c, r) {
     rules.pick(room.game, c, r);
+    load(room);
+  }
+  /** Gives pages time to load a slide's files, if it was just put up. */
+  function load(room) {
+    if (room.game.clue?.stage !== 'loading') return;
     for (const page of room.pages) page.ready = null;
     clearTimeout(room.loadTimer);
     room.loadTimer = setTimeout(() => showNow(room), rules.questionMedia(room.game).length ? timing.loading : 0);
@@ -113,7 +118,18 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
       rules.removePlayer(room.game, id);
       for (const page of room.pages) if (page.player === id) { page.player = null; page.send({ t: 'kicked' }); }
     },
-    start: (room) => rules.start(room.game),
+    start: (room) => { rules.start(room.game); load(room); },
+    intro: (room) => { rules.intro(room.game); load(room); },
+    round: (room, m) => rules.setRound(room.game, m.n),
+    final: (room) => rules.startFinal(room.game),
+    finalQuestion: (room) => { rules.finalQuestion(room.game); load(room); },
+    lockFinal: (room, m) => rules.lockFinal(room.game, m.locked === true),
+    mark: (room, m) => rules.mark(room.game, m.id, m.share),
+    give: (room, m) => rules.give(room.game, m.id, m.share),
+    call: (room, m) => rules.callOn(room.game, m.player, now()),
+    giveCard: (room, m) => rules.giveCard(room.game, m.player, m.card, m.add === true),
+    roll: (room, m) => rules.roll(room.game, m.sides),
+    drawPlayer: (room) => rules.drawPlayer(room.game),
     finish: (room) => rules.finish(room.game),
     resume: (room) => rules.resume(room.game),
     pick: (room, m) => pick(room, m.c, m.r),
@@ -129,7 +145,7 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
     turn: (room, m) => rules.setTurn(room.game, m.id ?? null),
     media: (room, m) => rules.setMedia(room.game, m.action, m.action === 'pause' ? now() : soon(), m.pos),
   };
-  const keepsPresses = new Set(['settings', 'renameTeam', 'score', 'turn', 'media', 'next', 'back']);
+  const keepsPresses = new Set(['settings', 'renameTeam', 'score', 'turn', 'media', 'next', 'back', 'give', 'giveCard', 'roll', 'drawPlayer']);
   function somebody(room, id) {
     const player = rules.playerById(room.game, id);
     if (!player) throw problem("They aren't in this game.");
@@ -173,6 +189,10 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
     if (!player) return;
     if (m.t === 'buzz') return press(room, page, m.at);
     if (m.t === 'rename') rules.rename(room.game, player, m.name);
+    else if (m.t === 'wager') rules.wager(room.game, player, m.n);
+    else if (m.t === 'write') rules.write(room.game, player, m.text);
+    else if (m.t === 'choose') rules.chooseCard(room.game, player, m.card);
+    else if (m.t === 'card') rules.useCard(room.game, player, m.card, m.target ?? null);
     else if (m.t === 'team' && room.game.phase === 'lobby') rules.setTeam(room.game, player, m.team);
     else return;
     changed(room);
