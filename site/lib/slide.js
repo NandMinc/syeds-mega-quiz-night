@@ -27,7 +27,7 @@ export function makeSlide(slide, { controls = false } = {}) {
   const el = h('div.slide', { class: `layout-${slide.layout}` });
   const player = slide.media && makeMedia(slide.media, controls);
   setText(slide.text);
-  if (player) el.append(h('div.slide-media', { class: `kind-${slide.media.kind}` }, player.el));
+  if (player) el.append(h('div.slide-media', { class: `kind-${slide.media.sound ? 'audio' : slide.media.kind}` }, player.el));
   else if (slide.layout !== 'text') el.classList.add('no-media');
   el.append(text);
   return {
@@ -70,7 +70,7 @@ function makePlayer(media, controls) {
     const img = h('img', { src, alt: '', draggable: false });
     return { el: img, ready: img.decode().catch(() => {}), volume() {} };
   }
-  const isVideo = media.kind === 'video';
+  const isVideo = media.kind === 'video' && !media.sound;
   const av = h(isVideo ? 'video' : 'audio', { src, preload: 'auto', controls, playsInline: true });
   av.volume = volume;
   const blocked = h('button.unblock', { hidden: true, onclick() { blocked.hidden = true; av.play().catch(() => {}); } }, 'Tap to turn on sound');

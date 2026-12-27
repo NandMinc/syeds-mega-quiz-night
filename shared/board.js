@@ -5,7 +5,7 @@
 // card   = an item or class the maker made up (cards.js)
 // clue   = { value, question: slide, answer: slide, more?: { question: [slide], answer: [slide] } }   (`more`: the slides after the first)
 // slide  = { layout, text, media }, or one from the advanced editor (free.js)
-// media  = null | { kind: 'image' | 'audio' | 'video', file } | { kind: 'youtube', id, start, end, sound? }   (`sound`: only heard. `wait` on any but an image: the host starts it)
+// media  = null | { kind: 'image' | 'audio' | 'video', file } | { kind: 'youtube', id, start, end, sound? }   (`sound`: a video that's only heard, uploaded ones too. `wait` on any but an image: the host starts it)
 //
 // Rounds are played in order. Points are what they say: a second board worth double has double points in it.
 
@@ -20,7 +20,7 @@ export const LAYOUTS = {
   image: { name: 'Image', media: ['image'] },
   split: { name: 'Text + image', media: ['image'] },
   video: { name: 'Video', media: ['video', 'youtube'] },
-  audio: { name: 'Audio', media: ['audio', 'youtube'] },
+  audio: { name: 'Audio', media: ['audio', 'youtube', 'video'] },
 };
 
 export const emptySlide = () => ({ layout: 'text', text: '', media: null });
@@ -44,7 +44,14 @@ export const mediaOf = (slide) => (slide.layout === 'free' ? [slide.bgMedia, ...
 /** A slide in words, for lists and for the host. */
 export function slideWords(slide) {
   const written = slide.layout === 'free' ? freeWords(slide) : slide.text.trim();
-  return written || { image: 'Image', audio: 'Audio', video: 'Video', youtube: mediaOf(slide)[0]?.sound ? 'YouTube sound' : 'YouTube video' }[mediaOf(slide)[0]?.kind] || '';
+  const [first] = mediaOf(slide);
+  return written || (first?.sound ? 'Audio' : { image: 'Image', audio: 'Audio', video: 'Video', youtube: 'YouTube video' }[first?.kind]) || '';
+}
+/** Media as it goes in a place for `kinds`, or null if it doesn't fit. In a sound's place, a video is only heard. */
+export function fitMedia(media, kinds) {
+  if (!kinds.includes(media?.kind)) return null;
+  const { sound, ...rest } = media;
+  return kinds.includes('audio') && media.kind !== 'audio' ? { ...rest, sound: true } : rest;
 }
 /** A clue without a question can't be played. */
 export const isPlayable = (clue) => slidesOf(clue, 'question').some((slide) => !isEmptySlide(slide));
@@ -88,21 +95,22 @@ function cleanMore(more) {
   });
   return sides.some(([, slides]) => slides.length) ? { more: Object.fromEntries(sides) } : {};
 }
-function cleanMedia(media, kinds) {
-  if (!isObject(media) || !kinds.includes(media.kind)) return null;
-  const wait = media.wait === true && media.kind !== 'image' ? { wait: true } : {};
+function cleanMedia(given, kinds) {
+  const media = isObject(given) ? fitMedia(given, kinds) : null;
+  if (!media) return null;
+  const how = { ...(media.sound ? { sound: true } : {}), ...(media.wait === true && media.kind !== 'image' ? { wait: true } : {}) };
   if (media.kind === 'youtube') {
     if (!/^[\w-]{11}$/.test(media.id)) throw wrong("That isn't a YouTube video.");
     const [start, end] = [seconds(media.start), seconds(media.end)];
-    return { kind: 'youtube', id: media.id, start, end: end > start ? end : 0, ...(kinds.includes('audio') ? { sound: true } : {}), ...wait };
+    return { kind: 'youtube', id: media.id, start, end: end > start ? end : 0, ...how };
   }
   if (typeof media.file !== 'string' || !FILE.test(media.file)) throw wrong('A slide has an unknown file.');
-  return { kind: media.kind, file: media.file, ...wait };
+  return { kind: media.kind, file: media.file, ...how };
 }
 
 /** A copy with only what belongs in a board, or an error saying what's wrong with it. */
 export function cleanBoard(board) {
-  if (!isObject(board) || !Array.isArray(board.rounds) ) throw wrong("That isn't a board.");
+  if (!isObject(board) || !Array.isArray(board.rounds)) throw wrong("That isn't a board.");
   if (board.rounds.length < 1 || board.rounds.length > LIMITS.rounds) throw wrong(`A game has 1 to ${LIMITS.rounds} boards.`);
   const intro = board.intro ?? [];
   if (!Array.isArray(intro) || intro.length > MOST.slides) throw wrong(`There are at most ${MOST.slides} rules slides.`);

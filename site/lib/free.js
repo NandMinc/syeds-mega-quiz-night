@@ -122,7 +122,7 @@ export function makeSheet({ still = false, editing = false, play = null } = {}) 
       if (still || editing) { node.player = null; box.replaceChildren(h('div.free-sign', { class: o.type }, icon(ICONS[o.media.sound ? 'audio' : o.media.kind]), h('span', {}, nameOf(o.media)))); return; }
       node.player = play(o.media);
       loading.push(node.player.ready);
-      box.replaceChildren(h('div.slide-media', { class: `kind-${o.media.kind}` }, node.player.el));
+      box.replaceChildren(h('div.slide-media', { class: `kind-${o.media.sound ? 'audio' : o.media.kind}` }, node.player.el));
     }
   }
   return {

@@ -81,12 +81,13 @@ export async function play(app, code) {
   // The final question
 
   let sending;
+  const sendAnswer = (text) => { if (s.clue?.stage === 'writing') live.send({ t: 'write', text }); }; // time may have run out while typing
   const final = region('section.final', (d) => {
     if (d.stage === 'wager') {
       const input = h('input', { type: 'number', min: 0, max: d.most, step: 1, required: true, inputMode: 'numeric', 'aria-label': 'Your wager', value: d.wager ?? '' });
       return h('form.panel', { onsubmit(event) { event.preventDefault(); live.send({ t: 'wager', n: Number(input.value) }); } }, h('h2', {}, 'Your wager'), h('p', {}, `From 0 to ${d.most}. The others can’t see it.`), input, h('button.button.primary.big', {}, d.wager === null ? 'Wager' : 'Change wager'), d.wager !== null && h('p', {}, `You wagered ${d.wager}.`));
     }
-    const text = h('textarea', { rows: 4, maxLength: 300, value: d.locked ? d.answer : drafts.get(d.seq) ?? d.answer, disabled: d.locked, 'aria-label': 'Your answer', placeholder: d.locked ? 'No answer' : 'Write your answer', oninput() { drafts.set(d.seq, this.value); clearTimeout(sending); sending = setTimeout(() => live.send({ t: 'write', text: this.value }), 250); }, onchange() { clearTimeout(sending); live.send({ t: 'write', text: this.value }); } });
+    const text = h('textarea', { rows: 4, maxLength: 300, value: d.locked ? d.answer : drafts.get(d.seq) ?? d.answer, disabled: d.locked, 'aria-label': 'Your answer', placeholder: d.locked ? 'No answer' : 'Write your answer', oninput() { drafts.set(d.seq, this.value); clearTimeout(sending); sending = setTimeout(() => sendAnswer(this.value), 250); }, onchange() { clearTimeout(sending); sendAnswer(this.value); } });
     return h('div.panel', {}, h('h2', {}, 'Your answer'), text, h('p', {}, d.locked ? 'Answers are in.' : 'It’s sent as you type. The others can’t see it.'));
   });
   const drafts = new Map(); // clue → what's typed, so a redraw doesn't lose it

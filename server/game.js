@@ -312,10 +312,10 @@ export function lockFinal(game, locked) {
   if (clue.kind !== 'final' || (!locked && Object.keys(game.final.marks).length)) throw problem("That can't be done right now.", 409);
   clue.stage = locked ? 'locked' : 'writing';
 }
-/** `share` of their wager: 1 right, 0.5 half, 0 nothing, -1 wrong. Marking again corrects it. */
+/** `share` of their wager: 1 right, 0.5 half, 0 nothing, -0.5 loses half, -1 wrong. Marking again corrects it. */
 export function mark(game, id, share) {
   current(game, 'locked', 'answer');
-  if (game.clue.kind !== 'final' || ![1, 0.5, 0, -1].includes(share) || !contestants(game).some((x) => x.id === id)) throw problem("That can't be done right now.", 409);
+  if (game.clue.kind !== 'final' || ![1, 0.5, 0, -0.5, -1].includes(share) || !contestants(game).some((x) => x.id === id)) throw problem("That can't be done right now.", 409);
   const points = Math.round((game.final.wagers[id] ?? 0) * share);
   addScore(game, id, points - (game.final.marks[id]?.points ?? 0));
   game.final.marks[id] = { share, points };

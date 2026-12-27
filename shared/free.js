@@ -91,11 +91,11 @@ const TYPES = {
   }),
   line: (o) => ({ stroke: color(o.stroke, '#ffffff'), sw: number(o.sw, 1, 60, 8), ...flags(o, 'dash'), head: oneOf(o.head, ['end', 'both'], null) }),
   image: (o, media) => ({
-    media: media(o.media, ['image']), fit: oneOf(o.fit, ['cover', 'contain', 'fill'], 'cover'), zoom: number(o.zoom, 1, 4, 1), px: number(o.px, 0, 100, 50), py: number(o.py, 0, 100, 50),
+    media: media(o.media, ['image']), fit: oneOf(o.fit, ['cover', 'contain', 'fill'], 'cover'), zoom: number(o.zoom, 1, 10, 1), px: number(o.px, 0, 100, 50), py: number(o.py, 0, 100, 50),
     bright: number(o.bright, 0, 2, 1), blur: number(o.blur, 0, 60, 0), ...flags(o, 'gray', 'flipX', 'flipY'), mask: oneOf(o.mask, ['round', 'circle'], null), ...edge(o),
   }),
   video: (o, media) => ({ media: media(o.media, ['video', 'youtube']), ...at('play', o) }),
-  audio: (o, media) => ({ media: media(o.media, ['audio', 'youtube']), ...at('play', o) }),
+  audio: (o, media) => ({ media: media(o.media, ['audio', 'youtube', 'video']), ...at('play', o) }),
   table(o) {
     const { cells } = o;
     const columns = cells?.[0]?.length;

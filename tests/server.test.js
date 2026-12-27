@@ -65,6 +65,53 @@ async function page(code, { role = 'player', name, lag = 0, as = '', origin = si
 const now = () => performance.timeOrigin + performance.now();
 const newGame = async () => (await call('/api/games', { method: 'POST', body: { board: await makeBoard() } })).code;
 
+describe('links the server fetches', () => {
+  it('needs a board maker, and never leads into the home network', async () => {
+    const link = (url, as) => call('/api/media/link', { method: 'POST', body: { url }, as });
+    assert.equal((await link('https://example.com/a.mp3', '')).status, 401);
+    assert.equal((await call(`/api/google-slides/${'a'.repeat(44)}`, { as: '' })).status, 401);
+    for (const url of ['https://10.0.0.188/', 'https://127.0.0.1/', 'http://example.com/', 'nothing', undefined]) assert.equal((await link(url)).status, 400, url);
+    assert.equal((await call('/api/google-slides/..%2f..%2fetc')).status, 404);
+  });
+});
+describe('a whole game', () => {
+  it('runs from the rules, over two boards, to a final question', async () => {
+    const id = await makeBoard();
+    const { board, version } = await call(`/api/boards/${id}`);
+    const words = (text) => ({ layout: 'text', text, media: null });
+    Object.assign(board, { intro: [words('The rules')], rounds: [board.rounds[0], structuredClone(board.rounds[0])], final: { name: '', cap: 300, question: words('The last one'), answer: words('Done') },
+      cards: [{ id: 'gift', name: 'Gift', text: '', kind: 'item', deal: 'all', uses: 1, does: [{ type: 'points', n: 70 }] }] });
+    await call(`/api/boards/${id}`, { method: 'PUT', body: { board, version } });
+    const listed = (await call('/api/boards')).boards.find((b) => b.id === id);
+    assert.deepEqual([listed.boards, listed.questions, listed.written, listed.final], [2, 50, 50, true]);
+    const { code } = await call('/api/games', { method: 'POST', body: { board: id } });
+    const host = await page(code, { role: 'host', as: cookie });
+    const ann = await page(code, { name: 'Ann' });
+    const bob = await page(code, { name: 'Bob' });
+    host.send('start');
+    await ann.until((s) => s.clue?.stage === 'info', 'the rules');
+    host.send('close');
+    await ann.until((s) => s.phase === 'board');
+    ann.send('card', { card: 'gift' });
+    await bob.until((s) => s.news?.text === 'Ann uses Gift', 'the news');
+    host.send('round', { n: 1 });
+    await bob.until((s) => s.round === 1);
+    bob.send('mark', { id: bob.state.you, share: 1 }); // a player isn't the host
+    host.send('final');
+    await ann.until((s) => s.clue?.stage === 'wager');
+    ann.send('wager', { n: 300 });
+    await host.until((s) => s.final?.wagered.length === 1);
+    assert.equal(bob.state.final.sheets[ann.state.you], undefined);
+    host.send('finalQuestion');
+    await ann.until((s) => s.clue?.stage === 'writing');
+    ann.send('write', { text: 'mine' });
+    await host.until((s) => s.final.sheets[ann.state.you].answer === 'mine');
+    host.send('lockFinal', { locked: true });
+    host.send('mark', { id: ann.state.you, share: 1 });
+    await bob.until((s) => s.scores[ann.state.you] === 370, 'the score');
+    for (const p of [host, ann, bob]) p.ws.close();
+  });
+});
 describe('buzzing', () => {
   it('goes to whoever pressed first, not whoever’s press arrived first', async () => {
     const code = await newGame();

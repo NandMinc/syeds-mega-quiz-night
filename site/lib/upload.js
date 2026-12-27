@@ -1,6 +1,17 @@
 // Sending a picture, sound or video to the server.
+import { readYouTube } from '/shared/board.js';
+import { api } from './dom.js';
+
 export const ACCEPT = { image: 'image/png,image/jpeg,image/gif,image/webp,image/avif', audio: 'audio/*,.mp3,.wav,.ogg,.m4a,.flac', video: 'video/mp4,video/webm' };
 const MAX_MB = 50;
+
+/** Media from a YouTube link, or from a link to a file, which the server fetches and keeps. */
+export async function fromLink(text) {
+  const found = readYouTube(text);
+  if (found) return { kind: 'youtube', ...found, end: 0 };
+  const { kind, file } = await api('/api/media/link', { method: 'POST', body: { url: text.trim() } });
+  return { kind, file };
+}
 
 /** Resolves to { kind, file }, or to null when stopped through `signal`. `progress` gets a percentage. */
 export function upload(file, { progress = () => {}, signal } = {}) {

@@ -42,6 +42,7 @@ export function toast(message, kind = '') {
   toasts ??= document.body.appendChild(h('div.toasts', { role: 'status', popover: 'manual' }));
   const el = h('div.toast', { class: kind === true ? 'bad' : kind }, message);
   toasts.append(el);
+  while (toasts.children.length > 3) toasts.firstChild.remove();
   // Showing it again puts it above any dialog that opened since
   toasts.hidePopover();
   toasts.showPopover();
@@ -88,6 +89,16 @@ export function pickOne(title, options, text = '') {
     document.body.append(dialog);
     dialog.showModal();
   });
+}
+
+/** Light, dark or whatever the system says. theme.js sets it when a page opens. */
+export function themeSwitch() {
+  let now = '';
+  try { now = localStorage.getItem('theme') ?? ''; } catch { /* no storage */ }
+  return h('select.theme', { 'aria-label': 'Light or dark', title: 'Light or dark', onchange() {
+    document.documentElement.dataset.theme = this.value;
+    try { if (this.value) localStorage.setItem('theme', this.value); else localStorage.removeItem('theme'); } catch { /* only for this page then */ }
+  } }, [['', 'System colours'], ['light', 'Light'], ['dark', 'Dark']].map(([value, name]) => h('option', { value, selected: value === now }, name)));
 }
 
 export const logo = (small = false) => h('a.logo', { href: '/', class: small ? 'small' : '', 'aria-label': 'Syed’s Mega Quiz Night, start page' },

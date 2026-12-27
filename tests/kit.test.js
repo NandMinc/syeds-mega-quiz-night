@@ -1,0 +1,240 @@
+// Rules slides, clicks, several boards, the final question, points by hand and gimmicks.
+import assert from 'node:assert/strict';
+import { it } from 'node:test';
+import * as g from '../server/game.js';
+import { cleanBoard, emptyBoard, emptyFinal, emptyRound } from '../shared/board.js';
+import { atStep, parasOf, stepsOf } from '../shared/free.js';
+
+const words = (text) => ({ layout: 'text', text, media: null });
+const obj = (id, more) => ({ id, type: 'box', step: 0, x: 0, y: 0, w: 100, h: 100, paras: parasOf(''), ...more });
+const free = (...objs) => ({ layout: 'free', text: '', media: null, bg: '#000000', bgMedia: null, objs, notes: '' });
+const card = (id, more = {}) => ({ id, name: id, text: '', kind: 'item', deal: 'all', uses: 1, does: [], ...more });
+function setup({ players = 3, settings = {}, change = () => {}, start = true } = {}) {
+  const board = emptyBoard('Test');
+  for (const c of board.rounds[0].categories) for (const x of c.clues) { x.question.text = 'Q'; x.answer.text = 'A'; }
+  change(board);
+  const game = g.newGame({ code: 'BCDF', host: 'h', board: cleanBoard(board) });
+  g.setSettings(game, settings);
+  const people = Array.from({ length: players }, (_, i) => g.addPlayer(game, `s${i}`, `P${i}`));
+  if (start) g.start(game);
+  return { game, people };
+}
+const open = (game, c = 0, r = 1) => { g.pick(game, c, r); g.show(game, 1000); if (game.clue.stage !== 'open') g.openBuzzers(game, 1000); };
+const buzz = (game, player) => g.award(game, [{ player: player.id, at: 1100 }], 1100);
+const seen = (game, player) => JSON.stringify(g.view(game, { you: player.id }));
+
+it('rules slides come first, can come back, and are never a question', () => {
+  const { game, people: [a] } = setup({ change: (b) => { b.intro = [words('Rule one'), words('Rule two')]; } });
+  assert.equal(game.clue.kind, 'intro');
+  g.show(game, 1000);
+  assert.equal(game.clue.stage, 'info');
+  assert.match(seen(game, a), /Rule one/);
+  assert.equal(g.canBuzz(game, a), false);
+  assert.throws(() => g.openBuzzers(game, 1000));
+  assert.throws(() => g.give(game, a.id, 1));
+  g.next(game, 2000);
+  assert.match(seen(game, a), /Rule two/);
+  g.close(game);
+  assert.deepEqual([game.phase, game.used], ['board', []]);
+  g.intro(game);
+  g.close(game);
+  assert.throws(() => g.intro(setup().game), /no rules/);
+});
+it('lines come in one by one without giving away the next, and things go away', () => {
+  const lines = parasOf('First\nSecret line');
+  lines[1].step = 1;
+  const slide = free(obj('a', { paras: lines }), obj('b', { fill: '#ff0000', until: 2 }), obj('c', { fill: '#00ff00', step: 2 }));
+  const { game, people: [a] } = setup({ change: (b) => { b.rounds[0].categories[0].clues[0].question = slide; } });
+  assert.deepEqual(stepsOf(slide), [1, 2]);
+  g.pick(game, 0, 0);
+  g.show(game, 1000);
+  assert.doesNotMatch(seen(game, a), /Secret/);
+  assert.match(seen(game, a), /nnnnnn nnnn/); // keeps its room
+  g.next(game, 2000);
+  assert.match(seen(game, a), /Secret line/);
+  assert.deepEqual(atStep(slide, 1).objs.map((o) => o.id), ['a', 'b']);
+  g.next(game, 3000);
+  assert.deepEqual(g.view(game).clue.slide.objs.map((o) => o.id), ['a', 'c']);
+});
+it('clips wait for their click, or for Play', () => {
+  const file = `${'x'.repeat(22)}.mp3`;
+  const { game } = setup({ change: (b) => {
+    const [one, two] = b.rounds[0].categories[0].clues;
+    one.question = free({ id: 'a', type: 'audio', x: 0, y: 0, w: 100, h: 100, media: { kind: 'audio', file }, play: 1 });
+    two.question = { layout: 'audio', text: '', media: { kind: 'audio', file, wait: true } };
+  } });
+  g.pick(game, 0, 0);
+  g.show(game, 1000);
+  assert.equal(game.clue.media, null);
+  assert.equal(g.view(game, { host: true }).clue.next, 'play');
+  g.next(game, 5000);
+  assert.deepEqual([game.clue.media.playing, game.clue.media.at], [true, 5000]);
+  g.close(game);
+  g.pick(game, 0, 1);
+  g.show(game, 1000);
+  assert.equal(game.clue.media.playing, false);
+});
+it('a game has several boards, and each remembers what was played', () => {
+  const { game, people: [a] } = setup({ change: (b) => { const next = emptyRound([200, 400], 2); next.categories[0].clues[0].question.text = 'Later secret'; next.name = 'Double'; b.rounds.push(next); } });
+  open(game);
+  buzz(game, a);
+  g.judge(game, true, 2000);
+  assert.throws(() => g.setRound(game, 1), /back to the board/);
+  g.close(game);
+  g.setRound(game, 1);
+  const view = g.view(game);
+  assert.deepEqual([view.rounds, view.round, view.board.length, game.used], [['Board 1', 'Double'], 1, 2, []]);
+  assert.doesNotMatch(JSON.stringify(view), /Later secret/);
+  open(game, 0, 0);
+  buzz(game, a);
+  g.judge(game, true, 2000);
+  assert.equal(game.scores[a.id], 400);
+  g.close(game);
+  g.setRound(game, 0);
+  assert.deepEqual(game.used, ['0-1']);
+  assert.throws(() => g.setRound(game, 5));
+});
+it('points can be given by hand, and someone can be let in without a buzz', () => {
+  const { game, people: [a, b] } = setup();
+  open(game);
+  g.give(game, b.id, 0.5);
+  g.give(game, a.id, -1);
+  assert.deepEqual([game.scores[a.id], game.scores[b.id]], [-200, 100]);
+  assert.throws(() => g.give(game, a.id, 7));
+  g.callOn(game, b.id, 2000);
+  assert.deepEqual([game.clue.stage, game.clue.buzz.player], ['buzzed', b.id]);
+  g.judge(game, true, 3000);
+  assert.equal(game.scores[b.id], 300);
+});
+it('wagers and written answers stay secret until they are marked', () => {
+  const { game, people: [a, b, c] } = setup({ change: (x) => { x.final = { ...emptyFinal(), cap: 500, question: words('Last question'), answer: words('Last answer') }; } });
+  game.scores[a.id] = 900;
+  g.startFinal(game);
+  assert.doesNotMatch(seen(game, a), /Last question/);
+  assert.throws(() => g.wager(game, a, 901));
+  assert.throws(() => g.wager(game, b, 501));
+  assert.throws(() => g.wager(game, b, -5));
+  assert.throws(() => g.wager(game, b, 1.5));
+  g.wager(game, a, 777);
+  g.wager(game, b, 333);
+  assert.match(seen(game, a), /777/);
+  assert.doesNotMatch(seen(game, b), /777/);
+  assert.throws(() => g.write(game, a, 'early'));
+  g.finalQuestion(game);
+  g.show(game, 1000);
+  assert.equal(game.clue.stage, 'writing');
+  assert.doesNotMatch(seen(game, a), /Last answer/);
+  assert.throws(() => g.wager(game, b, 1));
+  g.write(game, a, 'alpha answer');
+  g.write(game, b, 'x'.repeat(5000));
+  assert.equal(game.final.answers[b.id].length, 300);
+  assert.doesNotMatch(seen(game, b), /alpha answer/);
+  assert.throws(() => g.mark(game, a.id, 1));
+  g.lockFinal(game, true);
+  assert.throws(() => g.write(game, a, 'late'));
+  g.mark(game, a.id, 1);
+  assert.match(seen(game, b), /alpha answer/);
+  g.mark(game, a.id, 0.5); // changing your mind
+  assert.equal(game.scores[a.id], 900 + 389);
+  g.mark(game, b.id, -0.5);
+  assert.equal(game.scores[b.id], -166);
+  g.mark(game, c.id, -1); // no wager, nothing to lose
+  assert.equal(game.scores[c.id] ?? 0, 0);
+  g.reveal(game, 2000);
+  assert.match(seen(game, a), /Last answer/);
+  assert.throws(() => g.mark(game, a.id, 3));
+  g.finish(game);
+});
+it('someone brought along shares the points, right or wrong', () => {
+  const { game, people: [a, b, c] } = setup({ change: (x) => { x.cards = [card('friend', { does: [{ type: 'join' }] })]; } });
+  assert.throws(() => g.useCard(game, a, 'friend', b.id), /while a question/);
+  open(game);
+  assert.throws(() => g.useCard(game, a, 'friend', a.id), /someone else/);
+  g.useCard(game, a, 'friend', b.id);
+  assert.throws(() => g.useCard(game, a, 'friend', c.id), /can't use/);
+  buzz(game, a);
+  g.judge(game, false, 2000);
+  assert.deepEqual([game.scores[a.id], game.scores[b.id], game.scores[c.id] ?? 0], [-200, -200, 0]);
+  assert.deepEqual([g.canBuzz(game, a), g.canBuzz(game, b), g.canBuzz(game, c)], [false, false, true]);
+});
+it('items multiply, protect, block, take and give another go; classes work by themselves', () => {
+  const cards = [card('double', { does: [{ type: 'win', n: 2 }] }), card('shield', { does: [{ type: 'lose', n: 0 }] }), card('hush', { does: [{ type: 'block' }] }), card('thief', { does: [{ type: 'take', n: 50 }] }), card('again', { does: [{ type: 'again' }] }),
+    card('hero', { kind: 'class', deal: 'host', uses: 0, does: [{ type: 'win', n: 1.5, always: true }] })];
+  const { game, people: [a, b, c] } = setup({ change: (x) => { x.cards = cards; } });
+  g.useCard(game, c, 'thief', b.id);
+  assert.deepEqual([game.scores[c.id], game.scores[b.id]], [50, -50]);
+  g.giveCard(game, a.id, 'hero', true);
+  open(game);
+  g.useCard(game, a, 'double');
+  g.useCard(game, b, 'hush', c.id);
+  assert.equal(g.canBuzz(game, c), false);
+  g.useCard(game, c, 'again');
+  assert.equal(g.canBuzz(game, c), true);
+  g.useCard(game, c, 'shield');
+  buzz(game, c);
+  g.judge(game, false, 2000);
+  assert.ok(Object.is(game.scores[c.id], 50));
+  buzz(game, a);
+  g.judge(game, true, 2000);
+  assert.equal(game.scores[a.id], 600); // 200 × 2 × 1.5
+  g.close(game);
+  open(game, 1, 1);
+  buzz(game, a);
+  g.judge(game, true, 2000);
+  assert.equal(game.scores[a.id], 900); // the item is spent, the class stays
+  g.giveCard(game, a.id, 'hero', false);
+  assert.equal(game.hands[a.id].some((x) => x.card === 'hero'), false);
+});
+it('cards are dealt at the start and to latecomers, chosen once, and hands are private', () => {
+  const cards = [card('luck', { deal: 'random' }), card('knight', { deal: 'choose', kind: 'class' }), card('mage', { deal: 'choose', kind: 'class' })];
+  const { game, people: [a, b] } = setup({ start: false, change: (x) => { x.cards = cards; } });
+  g.chooseCard(game, a, 'knight');
+  g.chooseCard(game, a, 'mage');
+  assert.throws(() => g.chooseCard(game, a, 'luck'));
+  g.start(game);
+  assert.deepEqual(game.hands[a.id].map((x) => x.card).sort(), ['luck', 'mage']);
+  assert.throws(() => g.chooseCard(game, a, 'knight'), /chosen already/);
+  g.chooseCard(game, b, 'knight');
+  const late = g.addPlayer(game, 's9', 'Late');
+  assert.deepEqual(game.hands[late.id].map((x) => x.card), ['luck']);
+  const view = g.view(game, { you: b.id });
+  assert.deepEqual(view.hand.map((x) => x.card).sort(), ['knight', 'luck']);
+  assert.equal('hand' in view.players[0], false);
+  assert.deepEqual(view.players[0].badges, ['mage']);
+  g.removePlayer(game, a.id);
+  assert.equal(a.id in game.hands, false);
+});
+it('dice and draws tell everyone, and a game saved before all this still runs', () => {
+  const { game, people: [a] } = setup();
+  g.roll(game, 20, () => 0.999);
+  assert.equal(g.view(game, { you: a.id }).news.text, '20, out of 20');
+  g.drawPlayer(game, () => 0);
+  assert.deepEqual(g.view(game).news, { n: 2, text: 'P0', kind: 'roll' });
+  assert.throws(() => g.roll(game, 1));
+  for (const name of ['usedIn', 'hands', 'final', 'news']) delete game[name];
+  open(game);
+  buzz(game, a);
+  g.judge(game, true, 2000);
+  g.close(game);
+  g.view(game, { host: true });
+  assert.equal(game.scores[a.id], 200);
+});
+it('a board keeps only what belongs in it', () => {
+  const board = emptyBoard();
+  assert.deepEqual(Object.keys(cleanBoard(board)), ['title', 'rounds']); // as saved before
+  const bad = (change) => { const b = emptyBoard(); change(b); assert.throws(() => cleanBoard(b), (e) => e.expected === true); };
+  bad((b) => { b.rounds = []; });
+  bad((b) => { b.rounds = Array.from({ length: 5 }, () => emptyRound()); });
+  bad((b) => { b.final = { ...emptyFinal(), cap: 1.5 }; });
+  bad((b) => { b.cards = [card('a'), card('a')]; });
+  bad((b) => { b.cards = [card('a', { does: [{ type: 'constructor' }] })]; });
+  bad((b) => { b.cards = [card('a', { does: [{ type: 'win', n: 1e9 }] })]; });
+  bad((b) => { b.cards = [card('a', { deal: 'toString' })]; });
+  bad((b) => { b.intro = Array.from({ length: 11 }, () => words('x')); });
+  board.cards = [card('a', { extra: 1, does: [{ type: 'join', n: 5, always: true }] })];
+  board.rounds[0].categories[0].clues[0].question = { layout: 'audio', text: '', media: { kind: 'youtube', id: 'abcdefghijk', start: 5, end: 0 } };
+  const clean = cleanBoard(board);
+  assert.deepEqual(clean.cards[0].does, [{ type: 'join' }]);
+  assert.equal('extra' in clean.cards[0], false);
+  assert.equal(clean.rounds[0].categories[0].clues[0].question.media.sound, true); // in a sound's place it's only heard
+});

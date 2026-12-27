@@ -1,0 +1,80 @@
+// Works out which slide of an imported quiz is what: a slide with links to many others is a board, and a question runs from the
+// slide a square leads to, to the one that leads back.
+import { LIMITS } from '/shared/board.js';
+
+export const LEAST = 5; // links that make a slide a board
+const FILLER = /^(extra( slide)?|scores?|blank|spare|back( to( the)? (board|game|start|questions?))?|click to add .*)$/i;
+const numberIn = (text) => { const found = /\d[\d,. ]*/.exec(text)?.[0].replace(/\D/g, ''); return found ? Math.min(LIMITS.value, Number(found)) : null; };
+const middle = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+export const tidy = (text) => text.replace(/\s+/g, ' ').trim();
+
+/** The board on a slide: { columns: [{ name, cells: [{ text, to } | null] }], last: a slide that stands apart, or -1 } */
+export function boardOn(slide) {
+  let rows = slide.tables.find((t) => t.flat().filter((x) => x.to >= 0).length >= LEAST);
+  if (!rows) {
+    const squares = slide.shapes.filter((x) => x.to >= 0 && x.text);
+    if (squares.length < LEAST) return null;
+    const spread = (at, size) => { const step = middle(squares.map((x) => x[size])) / 2; const lines = []; for (const v of squares.map((x) => x[at] + x[size] / 2).sort((a, b) => a - b)) if (!lines.length || v - lines.at(-1) > step) lines.push(v); return lines; };
+    const [xs, ys] = [spread('x', 'w'), spread('y', 'h')];
+    const near = (list, v) => list.reduce((best, x, i) => (Math.abs(x - v) < Math.abs(list[best] - v) ? i : best), 0);
+    const grid = [xs.map(() => ({ text: '', to: -1 })), ...ys.map(() => xs.map(() => ({ text: '', to: -1 })))];
+    for (const x of squares) { const spot = grid[near(ys, x.y + x.h / 2) + 1]; const c = near(xs, x.x + x.w / 2); if (spot[c].to < 0) spot[c] = x; }
+    for (const x of slide.shapes) { const c = near(xs, x.x + x.w / 2); if (x.to < 0 && x.text && x.y + x.h / 2 < ys[0] && x.w < 900 && !grid[0][c].text) grid[0][c] = x; }
+    rows = grid;
+  }
+  let last = -1;
+  const links = (row) => row.filter((x) => x.to >= 0);
+  const apart = rows.findLastIndex((row, r) => r > 1 && links(row).length === 1 && (/final|last/i.test(links(row)[0].text) || (r === rows.length - 1 && numberIn(links(row)[0].text) === null)));
+  if (apart > 0) [last, rows] = [links(rows[apart])[0].to, rows.filter((_, r) => r !== apart)];
+  const from = rows.findIndex((row) => links(row).length > 0);
+  const head = rows.slice(0, from).findLast((row) => row.some((x) => x.text)) ?? [];
+  const body = rows.slice(from).filter((row) => links(row).length);
+  const columns = Array.from({ length: Math.max(...body.map((r) => r.length)) }, (_, c) => ({ name: tidy(head[c]?.text ?? ''), cells: body.map((r) => (r[c]?.to >= 0 ? r[c] : null)) })).filter((x) => x.cells.some(Boolean));
+  return { columns, last };
+}
+
+/** What every slide is for: { rounds, intro, final, left } with slides' numbers in the list. */
+export function sortDeck(slides) {
+  /** Nothing on it but a note to oneself, like "extra slide" or "score". */
+  const isFiller = (s) => { const texts = s.words.filter((x) => x !== s.title).map(tidy); return !s.media && (texts.length ? texts : [s.title]).every((x) => FILLER.test(x)); };
+  const boards = new Map(slides.flatMap((s, i) => { const b = s && s.links.length >= LEAST ? boardOn(s) : null; return b ? [[i, b]] : []; }));
+  const used = new Set(boards.keys());
+  const starts = new Set([...boards.values()].flatMap((b) => [b.last, ...b.columns.flatMap((c) => c.cells.map((x) => x?.to ?? -1))]).filter((x) => x >= 0));
+  function run(start) {
+    const list = [];
+    for (let i = start; i < slides.length && !boards.has(i) && (i === start || !starts.has(i)); i++) {
+      if (used.has(i)) break;
+      if (!slides[i]) continue;
+      used.add(i);
+      if (!isFiller(slides[i]) || i === start) list.push(i);
+      if (slides[i].links.some((x) => boards.has(x))) break;
+    }
+    return list;
+  }
+  const split = (list) => (list.length > 1 ? { question: list.slice(0, -1), answer: list.slice(-1) } : { question: list, answer: [] });
+  const rounds = [...boards.values()].map((b) => ({
+    columns: b.columns.map((c) => {
+      const cells = c.cells.map((x) => x && !used.has(x.to) ? { ...split(run(x.to)), label: tidy(x.text), value: numberIn(x.text) } : { question: [], answer: [], label: '', value: null });
+      // A category without a name on the board often has it on its slides
+      const titles = cells.flatMap((x) => x.question).map((i) => tidy(slides[i].title.replace(/[-–—:|]*\s*[$€£]?\s*\d[\d,.]*\*?\s*$/, '')));
+      const common = titles.sort((p, q) => titles.filter((t) => t === q).length - titles.filter((t) => t === p).length)[0] ?? '';
+      return { name: c.name || common, named: !c.name && Boolean(common), cells };
+    }),
+  }));
+  let lastStart = [...boards.values()].map((b) => b.last).find((x) => x >= 0 && !used.has(x)) ?? -1;
+  if (lastStart < 0) lastStart = slides.findIndex((s, i) => s && !used.has(i) && boards.size && i > [...boards.keys()][0] && /\bfinal\b/i.test(s.title || s.words[0] || ''));
+  const final = lastStart >= 0 ? split(run(lastStart)) : null;
+  const first = [...boards.keys()][0] ?? -1;
+  let intro = [];
+  if (first >= 0) intro = slides.flatMap((s, i) => (s && i < first && !used.has(i) && !isFiller(s) ? [i] : []));
+  else {
+    // No board to go by: a question, its answer, and so on
+    const list = slides.flatMap((s, i) => (s && !isFiller(s) ? [i] : [])).slice(0, LIMITS.categories * LIMITS.rows * 2);
+    const pairs = Array.from({ length: Math.ceil(list.length / 2) }, (_, n) => ({ question: [list[n * 2]], answer: list.slice(n * 2 + 1, n * 2 + 2), label: '', value: null }));
+    const rows = pairs.length > LIMITS.categories * 5 ? LIMITS.rows : Math.min(5, pairs.length);
+    rounds.push({ columns: Array.from({ length: Math.ceil(pairs.length / rows) }, (_, c) => ({ name: '', named: false, cells: Array.from({ length: rows }, (__, r) => pairs[c * rows + r] ?? { question: [], answer: [], label: '', value: null }) })) });
+    list.forEach((i) => used.add(i));
+  }
+  intro.forEach((i) => used.add(i));
+  return { rounds, intro, final, guessed: first < 0, left: slides.flatMap((s, i) => (s && !used.has(i) ? [i] : [])) };
+}

@@ -1,5 +1,5 @@
 // What the host and the players both see: the board, the clue being played, and the scores.
-import { h, region, score, toast } from './dom.js';
+import { h, region, score, themeSwitch, toast } from './dom.js';
 import { alarm } from './live.js';
 import { getVolume, makeSlide, setVolume } from './slide.js';
 
@@ -93,11 +93,11 @@ export function scoreData(s, you = null) {
   };
 }
 
-const SHARES = { 1: 'Right', 0.5: 'Half right', 0: 'Nothing lost', '-1': 'Wrong' };
+const SHARES = { 1: 'Right', 0.5: 'Half right', 0: 'Nothing lost', '-0.5': 'Half wrong', '-1': 'Wrong' };
 /** The final round's answers, as the host marks them. `onmark(id, share)` gives the host the buttons. */
 export const makeSheets = (onmark = null) => region('ul.sheets', ({ rows }) => rows.map((x) => h('li.sheet', { class: `hue-${x.color}` },
   h('div', {}, h('strong', {}, x.name), h('p', {}, x.answer || 'No answer'), h('small', {}, x.wager === null ? 'No wager' : `Wagered ${score(x.wager)}`, x.share !== undefined && `. ${SHARES[x.share]}: ${x.points > 0 ? '+' : ''}${score(x.points)}`)),
-  onmark && h('div.row', {}, [[1, 'Right'], [0.5, 'Half'], [0, 'Nothing'], [-1, 'Wrong']].map(([share, name]) => h('button.button.dark', { 'aria-pressed': String(x.share === share), onclick: () => onmark(x.id, share) }, name))))));
+  onmark && h('div.row', {}, [[1, 'Right'], [0.5, 'Half'], [0, 'Nothing'], [-0.5, 'Lose half'], [-1, 'Wrong']].map(([share, name]) => h('button.button.dark', { 'aria-pressed': String(x.share === share), onclick: () => onmark(x.id, share) }, name))))));
 export const sheetRows = (s, all) => ({ rows: s.final ? contestants(s).filter((x) => s.final.sheets[x.id] && (all || s.final.sheets[x.id].share !== undefined)).map((x) => ({ id: x.id, name: x.name, color: x.color, ...s.final.sheets[x.id] })) : [] });
 /** Shows what just happened (dice, gimmicks), but not what happened before the page opened. */
 export function makeNews() {
@@ -120,7 +120,7 @@ export const makeResults = () => region('div.results', ({ list }) => {
 });
 
 export function volumeControl() {
-  return h('label.volume', {}, h('span', {}, 'Volume'), h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: getVolume(), oninput() { setVolume(Number(this.value)); } }));
+  return h('div.row', {}, themeSwitch(), h('label.volume', {}, h('span', {}, 'Volume'), h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: getVolume(), oninput() { setVolume(Number(this.value)); } })));
 }
 export const connection = () => {
   const el = h('div.connection', { hidden: true, role: 'status' }, 'Connection lost. Getting you back in…');
