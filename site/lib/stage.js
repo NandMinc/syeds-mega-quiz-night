@@ -44,7 +44,7 @@ export function makeClue(live) {
       const { clue } = s;
       if (!clue) return clear();
       head.set({ c: clue.c, value: clue.value, category: clue.category, answer: clue.side === 'answer' });
-      const id = `${clue.seq} ${clue.side}`;
+      const id = `${clue.seq} ${clue.side} ${clue.n ?? 0}`;
       if (shown?.id !== id) {
         clear();
         const slide = makeSlide(clue.slide);
@@ -54,10 +54,11 @@ export function makeClue(live) {
           cover.replaceChildren(h('span.cover-value', {}, String(clue.value)), h('span', {}, 'Getting ready…'));
           cover.className = `cover hue-${clue.c}`;
           cover.hidden = false;
-          slide.ready.then(() => live.send({ t: 'ready', seq: clue.seq }));
+          shown.images = clue.preload.map((file) => { const img = new Image(); img.src = `/media/${file}`; return img; });
+          Promise.all([slide.ready, ...shown.images.map((img) => img.decode().catch(() => {}))]).then(() => live.send({ t: 'ready', seq: clue.seq }));
         }
       }
-      shown.slide.setText(clue.slide.text);
+      shown.slide.update(clue.slide);
       if (clue.stage === 'loading') return;
       // Later clues' covers come off with this same alarm, so an old one can't uncover a new clue
       uncover(clue.showAt, () => { cover.hidden = true; });

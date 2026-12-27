@@ -16,7 +16,19 @@ Friends make Jeopardy-style boards and play them together from different places,
 - Sound and video are "at this moment, at this position". Pages check themselves every second and jump if they're off.
 - A buzz pauses them for everyone. A wrong answer plays on.
 
+## Two editors
+- The simple editor is the default. **Advanced** opens the other one (`site/pages/advanced.js`), for slides that need more. It only
+  changes slides that were really edited there, so looking around leaves a simple slide simple.
+- An advanced slide has `layout: 'free'` and a list of things on a sheet of 1280 x 720 (`shared/free.js` has the whole shape).
+  Its text is lines of runs, never HTML, and the server checks every field.
+- A question or answer can have several slides: `clue.question` and `clue.answer` are the first, `clue.more` has the rest.
+  Always go through `slidesOf` and `setSlides`.
+- In a game, `clue.n` is the slide that's up and `clue.step` the last part that came in. The host goes `next` and `back`, except
+  while someone answers. Buzzers don't depend on the slides: the host opens them at any moment.
+- All sound and video on an advanced slide shares one clock. Something that comes in at a later click starts at `media.from[step]` on it.
+
 ## Decisions
+- 2026-12-27: The simple editor stays the default, with the advanced one behind a button. Why: most questions are a line of text, and a full slide editor would be in the way.
 - 2026-12-27: Board makers sign in with Google, from a list. Players need only a code. Why: uploads and private answers need an owner; friends shouldn't need an account to play.
 - 2026-12-27: WebSockets and plain JS, one package. Why: low delay, and nothing to build or keep up to date.
 - 2026-12-27: Running games are saved, and pages reconnect by themselves. Why: an update of the site shouldn't end a game.
@@ -33,5 +45,5 @@ Friends make Jeopardy-style boards and play them together from different places,
 
 ## Limits
 - YouTube shows a video's title for a moment. Upload the file if that's a spoiler.
-- Someone who knows their way around browser tools can see a clue's picture or video a moment early, while it loads.
+- Someone who knows their way around browser tools can see a clue's picture or video a moment early, while it loads. That includes the pictures on the question's later slides.
 - One browser is one player.

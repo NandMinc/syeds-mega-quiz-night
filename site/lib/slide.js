@@ -1,5 +1,6 @@
 // One slide, the same in the editor's preview, on the host's page and for players. Sizes are relative to the slide itself.
 import { h } from './dom.js';
+import { makeFree } from './free.js';
 
 const YOUTUBE = 'https://www.youtube-nocookie.com';
 const LONGEST_LOAD = 4500;
@@ -17,23 +18,33 @@ const textSize = (text) => { const n = text.length + (text.split('\n').length - 
 
 /**
  * `controls` shows the player's own buttons, for the editor. Otherwise `follow` keeps it where everyone else is.
- * Returns { el, ready, setText, follow, destroy }.
+ * Returns { el, ready, update, follow, destroy }.
  */
 export function makeSlide(slide, { controls = false } = {}) {
+  if (slide.layout === 'free') return makeFree(slide, (media) => makeMedia(media, controls));
   const text = h('div.slide-text');
   const setText = (words) => { text.textContent = words; text.dataset.size = textSize(words); el.classList.toggle('no-text', !words.trim()); };
   const el = h('div.slide', { class: `layout-${slide.layout}` });
-  const player = makePlayer(slide.media, controls);
+  const player = slide.media && makeMedia(slide.media, controls);
   setText(slide.text);
   if (player) el.append(h('div.slide-media', { class: `kind-${slide.media.kind}` }, player.el));
   else if (slide.layout !== 'text') el.classList.add('no-media');
   el.append(text);
+  return {
+    el, follow: player?.follow ?? (() => {}), ready: player?.ready ?? Promise.resolve(),
+    update: (next) => setText(next.text),
+    destroy() { player?.destroy(); el.remove(); },
+  };
+}
 
+/** One picture, sound or video. Returns { el, ready, follow, destroy }. */
+function makeMedia(media, controls) {
+  const player = makePlayer(media, controls);
   let wanted = null;
   let timer;
   /** `media` is { playing, pos, at }, on the clock `now` reads: at the moment `at`, everyone is at `pos` seconds. */
   function follow(media, now) {
-    if (!player?.play) return;
+    if (!player.play) return;
     wanted = media;
     clearTimeout(timer);
     if (!media) return;
@@ -43,17 +54,15 @@ export function makeSlide(slide, { controls = false } = {}) {
     player.play(media.pos + (now() - media.at) / 1000);
     timer = setTimeout(() => follow(wanted, now), 1000);
   }
-  showing.add(player ?? el);
-  if (!player) showing.delete(el);
+  showing.add(player);
   return {
-    el, setText, follow,
-    ready: player ? Promise.race([player.ready, new Promise((done) => { setTimeout(done, LONGEST_LOAD); })]) : Promise.resolve(),
-    destroy() { clearTimeout(timer); showing.delete(player); player?.destroy?.(); el.remove(); },
+    el: player.el, follow,
+    ready: Promise.race([player.ready, new Promise((done) => { setTimeout(done, LONGEST_LOAD); })]),
+    destroy() { clearTimeout(timer); showing.delete(player); player.destroy?.(); },
   };
 }
 
 function makePlayer(media, controls) {
-  if (!media) return null;
   if (media.kind === 'youtube') return youTube(media, controls);
   const src = `/media/${media.file}`;
   if (media.kind === 'image') {

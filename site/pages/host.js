@@ -1,4 +1,5 @@
 // The host's page: the lobby, then the board with the controls beside it.
+import { slideWords } from '/shared/board.js';
 import { ask, copy, h, logo, region, toast } from '../lib/dom.js';
 import { connect } from '../lib/live.js';
 import { boardData, connection, contestants, makeBoard, makeClue, makeResults, makeScores, nameOf, playerName, scoreData, volumeControl } from '../lib/stage.js';
@@ -58,8 +59,9 @@ export async function host(app, code) {
     onturn: (x) => send('turn', { id: x.id }),
   });
 
-  const button = (label, key, kind, act) => h('button.control', { class: kind, 'data-key': key.toLowerCase(), 'data-keep': label, onclick: act }, h('span', {}, label), h('kbd', {}, key === ' ' ? 'Space' : key));
-  const slideText = (slide) => slide.text.trim() || { image: 'An image', audio: 'A sound', video: 'A video', youtube: 'A video' }[slide.media?.kind] || 'Nothing written';
+  const KEYS = { ' ': 'Space', ArrowRight: '→', ArrowLeft: '←' };
+  const button = (label, key, kind, act) => h('button.control', { class: kind, 'data-key': key.toLowerCase(), 'data-keep': label, onclick: act }, h('span', {}, label), h('kbd', {}, KEYS[key] ?? key));
+  const inWords = (slides) => slides.map(slideWords).filter(Boolean).join('\n') || 'Nothing written';
   const controls = region('section.controls', (d) => {
     if (d.phase === 'board') {
       return [h('h2', {}, d.left ? (d.turn ? `${d.turn} picks` : 'Pick a question') : 'That was the last one'), h('p', {}, d.left ? `${d.left} left on the board. Click one to show it to everyone.` : 'Finish the game to show the final scores.'),
@@ -68,7 +70,11 @@ export async function host(app, code) {
     if (d.phase !== 'clue') return null;
     const { stage } = d;
     return [
-      h('div.crib', {}, h('small', {}, 'Answer'), h('p', {}, slideText(d.answer))),
+      h('div.crib', {}, h('small', {}, 'Answer'), h('p', {}, inWords(d.answers))),
+      d.notes && h('div.crib.crib-notes', {}, h('small', {}, 'Your notes'), h('p', {}, d.notes)),
+      (d.next || d.back) && ['question', 'open', 'answer'].includes(stage) && h('div.steps', {}, d.count > 1 && h('small', {}, `Slide ${d.n + 1} of ${d.count}`),
+        d.next && button(d.next === 'part' ? 'Show the next part' : 'Next slide', 'ArrowRight', '', () => send('next')),
+        d.back && button('Go back', 'ArrowLeft', '', () => send('back'))),
       stage === 'loading' && h('p.waiting', {}, 'Loading on everyone’s devices…'),
       stage === 'question' && !d.allOut && button('Open buzzers', ' ', 'go', () => send('open')),
       stage === 'question' && d.allOut && h('p.waiting', {}, 'Everyone has had a go.'),
@@ -102,7 +108,7 @@ export async function host(app, code) {
       if (s.phase === 'over') { results.set({ list: list.list }); clue.clear(); over.set({}); put(stage, results.el); put(side, over.el); } else {
         const x = s.clue;
         controls.set({
-          phase: s.phase, stage: x?.stage, answer: x?.answer, buzzer: x?.buzz && playerName(s, x.buzz.player), media: Boolean(x?.media), playing: x?.media?.playing,
+          phase: s.phase, stage: x?.stage, answers: x?.answers, notes: x?.notes, next: x?.next, n: x?.n, count: x?.count, back: Boolean(x?.n || x?.step), buzzer: x?.buzz && playerName(s, x.buzz.player), media: Boolean(x?.media), playing: x?.media?.playing,
           allOut: Boolean(x) && s.players.length > 0 && contestants(s).every((y) => x.out.includes(y.id)), turn: s.turn && nameOf(s, s.turn),
           left: s.board.flatMap((c) => c.clues).filter((y) => !y.used && !y.empty).length,
         });

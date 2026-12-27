@@ -14,10 +14,10 @@ Here to host the site? Everything is in `docs/HOSTING.md`.
 No build step: plain Node (24 on the server) and plain JS pages.
 
 ## Map
-- `shared/board.js`: what a board is, its limits and slide layouts. Used by the server and the editor
+- `shared/board.js`: what a board is, its limits and slide layouts. `free.js`: slides from the advanced editor. Used by the server and the pages
 - `server/game.js`: the rules, as plain functions without clocks or sockets. `rooms.js`: live games, timing, who buzzed first
 - `server/app.js`: web, API, WebSocket. `store.js`: SQLite. `media.js`: uploads. `config.js`: settings. `google.js`: sign-in
-- `site/pages/`: `home` (with `people`, for admins), `editor`, `host`, `play`. `site/lib/`: `live.js` (connection, server's clock), `slide.js` (one slide, synced media), `stage.js` (board, clue and scores, shared by host and player), `dom.js`
+- `site/pages/`: `home` (with `people`, for admins), `editor`, `advanced` (opened from `editor`), `host`, `play`. `site/lib/`: `live.js` (connection, server's clock), `slide.js` (one slide, synced media), `free.js` (draws advanced slides), `words.js` (their text), `upload.js`, `stage.js` (board, clue and scores, shared by host and player), `dom.js`
 - `tests/`: `server.test.js` runs the real server with lagging players
 - `docs/`: design, progress, hosting, workflow
 

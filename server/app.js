@@ -12,7 +12,9 @@ import { problem } from './problem.js';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 const MAX_BOARDS = 200;
+const MAX_BOARD = 4e6; // bytes
 const MAX_MEMBERS = 100; // if the invite link gets around, the uploads still can't fill the disk
+const SHARED = new Set(['/shared/board.js', '/shared/free.js']); // the only files outside site/ that pages may load
 const files = new Map(); // path → { stamp, body, tag }
 
 async function load(path) {
@@ -117,7 +119,7 @@ export function createApp({ config, store, media, rooms }) {
         return json(found);
       }
       if (method === 'PUT') {
-        const body = await readJson(request);
+        const body = await readJson(request, MAX_BOARD);
         const version = store.saveBoard(user.id, id, Number(body.version), cleanBoard(body.board));
         if (version === null) throw store.board(user.id, id) ? problem('This board was changed in another tab or on another device.', 409) : problem('That board is gone.', 404);
         return json({ version });
@@ -196,7 +198,7 @@ export function createApp({ config, store, media, rooms }) {
       // Kept in a cookie until they're back from Google. An old link clears it, so the page can say so.
       if (invite) response.setHeader('Set-Cookie', same(invite[1], store.invite()) ? setCookie('invite', invite[1], 3600) : setCookie('invite', '', 0));
       const page = path === '/' || invite || /^\/([A-Za-z]{4}|host\/[A-Za-z]{4}|edit\/[\w-]{16})$/.test(path);
-      const folder = path === '/shared/board.js' ? ROOT : join(ROOT, 'site');
+      const folder = SHARED.has(path) ? ROOT : join(ROOT, 'site');
       const file = join(folder, page ? 'index.html' : normalize(decodeURIComponent(path)));
       if (!file.startsWith(folder + (folder.endsWith(sep) ? '' : sep)) || !TYPES[extname(file)]) throw problem('Not found.', 404);
       const { body, tag } = await load(file);
