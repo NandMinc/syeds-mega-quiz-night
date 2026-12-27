@@ -1,6 +1,8 @@
 // The host's page: the lobby, then the board with the controls beside it.
-import { slideWords } from '/shared/board.js';
 import { DEALS } from '/shared/cards.js';
+import { atStep } from '/shared/free.js';
+import { makeSheet } from '../lib/free.js';
+import { makeSlide } from '../lib/slide.js';
 import { ask, copy, h, logo, pickOne, region, toast } from '../lib/dom.js';
 import { connect } from '../lib/live.js';
 import { boardData, connection, contestants, makeBoard, makeClue, makeNews, makeResults, makeScores, makeSheets, nameOf, playerName, scoreData, sheetRows, volumeControl } from '../lib/stage.js';
@@ -63,8 +65,20 @@ export async function host(app, code) {
 
   const KEYS = { ' ': 'Space', ArrowRight: '→', ArrowLeft: '←' };
   const button = (label, key, kind, act) => h('button.control', { class: kind, 'data-key': key.toLowerCase(), 'data-keep': label, onclick: act }, h('span', {}, label), h('kbd', {}, KEYS[key] ?? key));
-  const inWords = (slides) => slides.map(slideWords).filter(Boolean).join('\n') || 'Nothing written';
   let byHand = false;
+  // The answer's slides, small, with everything on them that comes in by click. Pressing one shows it big, on this screen only
+  const hasLook = (slide) => slide.layout === 'free' || Boolean(slide.media);
+  const whole = (slide) => (slide.layout === 'free' ? atStep(slide, Infinity) : slide);
+  function answerSlide(slide) {
+    let small = h('span', {}, 'Play it here');
+    if (slide.layout === 'free') { const sheet = makeSheet({ still: true }); sheet.draw(whole(slide)); small = sheet.el; } else if (!slide.media || slide.media.kind === 'image') small = makeSlide(slide).el;
+    return h('button.crib-slide', { 'aria-label': 'See the answer’s slide bigger, only for you', onclick() {
+      const big = makeSlide(whole(slide), { controls: true });
+      const dialog = h('dialog.crib-big', { onclose() { big.destroy(); dialog.remove(); } }, h('div.slide-frame', {}, big.el), h('div.row', {}, h('span', {}, 'Only you see this.'), h('button.button', { onclick: () => dialog.close() }, 'Close')));
+      document.body.append(dialog);
+      dialog.showModal();
+    } }, h('div.slide-frame', {}, small));
+  }
   const sheets = makeSheets((id, share) => send('mark', { id, share }));
   const controls = region('section.controls', (d) => {
     if (d.phase === 'board') {
@@ -82,7 +96,7 @@ export async function host(app, code) {
         button('Show the question', ' ', 'go', async () => { if (d.wagered >= d.of || await ask('Not everyone has wagered', { text: 'Whoever hasn’t plays for nothing.', yes: 'Go on' })) send('finalQuestion'); }), h('button.link', { onclick: () => send('close') }, 'Not yet, back to the board')];
     }
     return [
-      d.kind !== 'intro' && h('div.crib', {}, h('small', {}, 'Answer'), h('p', {}, inWords(d.answers))),
+      d.kind !== 'intro' && h('div.crib', {}, h('small', {}, 'Answer'), d.answers.some(hasLook) ? [d.crib && h('p', {}, d.crib), h('div.crib-slides', {}, d.answers.map(answerSlide))] : h('p', {}, d.crib || 'Nothing written')),
       d.notes && h('div.crib.crib-notes', {}, h('small', {}, 'Your notes'), h('p', {}, d.notes)),
       (d.next || d.back) && ['question', 'open', 'answer', 'info', 'writing', 'locked'].includes(stage) && h('div.steps', {}, d.count > 1 && h('small', {}, `Slide ${d.n + 1} of ${d.count}`),
         d.next && button({ play: 'Play', part: 'Show the next part', slide: 'Next slide' }[d.next], 'ArrowRight', stage === 'info' ? 'go' : '', () => send('next')),
@@ -133,7 +147,7 @@ export async function host(app, code) {
       if (s.phase === 'over') { results.set({ list: list.list }); clue.clear(); over.set({}); put(stage, results.el); put(side, over.el); } else {
         const x = s.clue;
         controls.set({
-          phase: s.phase, stage: x?.stage, answers: x?.answers, notes: x?.notes, next: x?.next, n: x?.n, count: x?.count, back: Boolean(x?.n || x?.step), buzzer: x?.buzz && playerName(s, x.buzz.player), media: Boolean(x?.media), playing: x?.media?.playing,
+          phase: s.phase, stage: x?.stage, answers: x?.answers, crib: x?.crib, notes: x?.notes, next: x?.next, n: x?.n, count: x?.count, back: Boolean(x?.n || x?.step), buzzer: x?.buzz && playerName(s, x.buzz.player), media: Boolean(x?.media), playing: x?.media?.playing,
           allOut: Boolean(x) && s.players.length > 0 && contestants(s).every((y) => x.out.includes(y.id) || x.blocked?.includes(y.id)), turn: s.turn && nameOf(s, s.turn),
           rounds: s.rounds, round: s.round, nextRound: s.rounds[s.round + 1], hasIntro: s.has.intro, canFinal: s.has.final && !Object.values(s.final?.sheets ?? {}).some((y) => y.share !== undefined),
           kind: x?.kind, value: x?.value, cap: x?.cap, of: contestants(s).length, people: x ? contestants(s).map(({ id, name }) => ({ id, name })) : null,

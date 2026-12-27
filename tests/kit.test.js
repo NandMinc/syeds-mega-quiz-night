@@ -238,3 +238,17 @@ it('a board keeps only what belongs in it', () => {
   assert.equal('extra' in clean.cards[0], false);
   assert.equal(clean.rounds[0].categories[0].clues[0].question.media.sound, true); // in a sound's place it's only heard
 });
+it('the host gets what is new on the answer slide, not the question again', () => {
+  const { game, people: [a] } = setup({ change: (b) => {
+    const [one, two] = b.rounds[0].categories[0].clues;
+    one.question = free(obj('t', { paras: parasOf('FILMS - $100\nWhich one?') }));
+    one.answer = free(obj('t', { paras: parasOf('Films- - $100\nThis one') }));
+    Object.assign(two, { question: words('Paris'), answer: words('Paris') });
+  } });
+  g.pick(game, 0, 0);
+  assert.equal(g.view(game, { host: true }).clue.crib, 'This one');
+  assert.equal('crib' in g.view(game, { you: a.id }).clue, false);
+  g.close(game);
+  g.pick(game, 0, 1);
+  assert.equal(g.view(game, { host: true }).clue.crib, 'Paris');
+});

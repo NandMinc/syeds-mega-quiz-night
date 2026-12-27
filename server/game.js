@@ -1,6 +1,6 @@
 // The rules of a game, as plain functions on one plain object: no sockets, no timers, no clock (rooms.js has those).
 // Whoever answers and scores is a "contestant": a team when teams are on, or else a player.
-import { emptySlide, isPlayable, mediaOf, roundName, slidesOf } from '../shared/board.js';
+import { emptySlide, isPlayable, mediaOf, roundName, slidesOf, slideWords } from '../shared/board.js';
 import { EFFECTS, isUsable, needsClue, needsTarget } from '../shared/cards.js';
 import { atStep, startOf, stepsOf } from '../shared/free.js';
 import { problem } from './problem.js';
@@ -425,6 +425,12 @@ function finalView(game, host, me) {
     sheets: Object.fromEntries(contestants(game).filter((x) => host || x.id === me || marks[x.id]).map(({ id }) => [id, { wager: wagers[id] ?? null, answer: answers[id] ?? '', ...marks[id] }])),
   };
 }
+/** The answer in words, for the host. An advanced slide often repeats the question, so only what's new on it counts. */
+function crib(game) {
+  const lines = (side) => slides(game, side).flatMap((x) => slideWords(x).split('\n').map((t) => ({ t, same: t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''), free: x.layout === 'free' })));
+  const asked = new Set(lines('question').map((x) => x.same));
+  return lines('answer').filter((x) => x.t.trim() && !(x.free && asked.has(x.same))).map((x) => x.t).join('\n');
+}
 export function view(game, { host = false, you = null, online = () => true } = {}) {
   const { clue, board } = game;
   const player = you && playerById(game, you);
@@ -448,7 +454,7 @@ export function view(game, { host = false, you = null, online = () => true } = {
       slide: waiting ? null : shown(game, clue.stage === 'loading' && !host),
       // Pictures of the question's later slides, so they're there at once. Their names give nothing away
       preload: clue.side === 'question' && !waiting ? questionMedia(game).filter((m) => m.kind === 'image').map((m) => m.file) : [],
-      ...(host && { answers: slides(game, 'answer'), notes: slideOf(game).notes ?? '', next: waiting ? null : nextIs(game), n: clue.n ?? 0, count: slides(game).length }),
+      ...(host && { answers: slides(game, 'answer'), crib: crib(game), notes: slideOf(game).notes ?? '', next: waiting ? null : nextIs(game), n: clue.n ?? 0, count: slides(game).length }),
     },
   };
 }
