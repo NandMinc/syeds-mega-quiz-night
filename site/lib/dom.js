@@ -38,9 +38,12 @@ export function region(tag, build) {
 
 let toasts;
 export function toast(message, bad = false) {
-  toasts ??= document.body.appendChild(h('div.toasts', { role: 'status' }));
+  toasts ??= document.body.appendChild(h('div.toasts', { role: 'status', popover: 'manual' }));
   const el = h('div.toast', { class: bad ? 'bad' : '' }, message);
   toasts.append(el);
+  // Showing it again puts it above any dialog that opened since
+  toasts.hidePopover();
+  toasts.showPopover();
   setTimeout(() => el.remove(), 4500);
 }
 

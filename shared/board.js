@@ -1,11 +1,13 @@
 // What a board is. Used by the server, which checks every board saved, and by the editor.
 //
 // board  = { title, rounds: [{ type: 'grid', categories: [{ name, clues: [clue] }] }] }
-// clue   = { value, question: slide, answer: slide }
-// slide  = { layout, text, media }
+// clue   = { value, question: slide, answer: slide, more?: { question: [slide], answer: [slide] } }   (`more`: the slides after the first)
+// slide  = { layout, text, media }, or one from the advanced editor (free.js)
 // media  = null | { kind: 'image' | 'audio' | 'video', file } | { kind: 'youtube', id, start, end }
 //
 // `rounds` is a list, and each has a type, so a final round or a second board can be added without changing saved boards.
+
+import { cleanFree, freeWords, isEmptyFree, MOST } from './free.js';
 
 export const LIMITS = { title: 80, category: 60, text: 600, categories: 8, rows: 8, value: 100_000 };
 
@@ -23,9 +25,23 @@ export const emptyClue = (value) => ({ value, question: emptySlide(), answer: em
 export const emptyCategory = (values) => ({ name: '', clues: values.map(emptyClue) });
 export const emptyBoard = (title = 'Untitled board') => ({ title, rounds: [{ type: 'grid', categories: Array.from({ length: 5 }, () => emptyCategory([100, 200, 300, 400, 500])) }] });
 
-export const isEmptySlide = (slide) => !slide.text.trim() && !slide.media;
+export const isEmptySlide = (slide) => (slide.layout === 'free' ? isEmptyFree(slide) : !slide.text.trim() && !slide.media);
+/** All slides of a clue's 'question' or 'answer', in order. There's always at least one. */
+export const slidesOf = (clue, side) => [clue[side], ...(clue.more?.[side] ?? [])];
+export function setSlides(clue, side, [first, ...rest]) {
+  const more = { question: [], answer: [], ...clue.more, [side]: rest };
+  clue[side] = first;
+  if (more.question.length || more.answer.length) clue.more = more; else delete clue.more;
+}
+/** Every file and video on a slide. */
+export const mediaOf = (slide) => (slide.layout === 'free' ? [slide.bgMedia, ...slide.objs.map((o) => o.media)] : [slide.media]).filter(Boolean);
+/** A slide in words, for lists and for the host. */
+export function slideWords(slide) {
+  const written = slide.layout === 'free' ? freeWords(slide) : slide.text.trim();
+  return written || { image: 'Image', audio: 'Audio', video: 'Video', youtube: 'YouTube video' }[mediaOf(slide)[0]?.kind] || '';
+}
 /** A clue without a question can't be played. */
-export const isPlayable = (clue) => !isEmptySlide(clue.question);
+export const isPlayable = (clue) => slidesOf(clue, 'question').some((slide) => !isEmptySlide(slide));
 
 /** The id in any kind of YouTube link, and where the link starts, or null. */
 export function readYouTube(text) {
@@ -54,11 +70,20 @@ function text(value, most, what) {
 const seconds = (value) => (Number.isInteger(value) && value > 0 && value < 86_400 ? value : 0);
 
 function cleanSlide(slide) {
+  if (isObject(slide) && slide.layout === 'free') return cleanFree(slide, cleanMedia);
   if (!isObject(slide) || !Object.hasOwn(LAYOUTS, slide.layout)) throw wrong('A slide has an unknown layout.');
-  return { layout: slide.layout, text: text(slide.text, LIMITS.text, 'Slide text'), media: cleanMedia(slide) };
+  return { layout: slide.layout, text: text(slide.text, LIMITS.text, 'Slide text'), media: cleanMedia(slide.media, LAYOUTS[slide.layout].media) };
 }
-function cleanMedia({ layout, media }) {
-  if (!isObject(media) || !LAYOUTS[layout].media.includes(media.kind)) return null;
+function cleanMore(more) {
+  const sides = ['question', 'answer'].map((side) => {
+    const slides = isObject(more) ? more[side] ?? [] : [];
+    if (!Array.isArray(slides) || slides.length >= MOST.slides) throw wrong(`A question or answer has at most ${MOST.slides} slides.`);
+    return [side, slides.map(cleanSlide)];
+  });
+  return sides.some(([, slides]) => slides.length) ? { more: Object.fromEntries(sides) } : {};
+}
+function cleanMedia(media, kinds) {
+  if (!isObject(media) || !kinds.includes(media.kind)) return null;
   if (media.kind === 'youtube') {
     if (!/^[\w-]{11}$/.test(media.id)) throw wrong("That isn't a YouTube video.");
     const [start, end] = [seconds(media.start), seconds(media.end)];
@@ -87,7 +112,7 @@ export function cleanBoard(board) {
           name: text(category.name, LIMITS.category, 'A category name'),
           clues: category.clues.map((clue) => {
             if (!isObject(clue) || !Number.isInteger(clue.value) || clue.value < 0 || clue.value > LIMITS.value) throw wrong(`Points are whole numbers from 0 to ${LIMITS.value}.`);
-            return { value: clue.value, question: cleanSlide(clue.question), answer: cleanSlide(clue.answer) };
+            return { value: clue.value, question: cleanSlide(clue.question), answer: cleanSlide(clue.answer), ...cleanMore(clue.more) };
           }),
         };
       }),

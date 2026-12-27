@@ -1,10 +1,8 @@
 // The board editor. It saves by itself a moment after each change.
-import { emptyCategory, emptyClue, isEmptySlide, isPlayable, LAYOUTS, LIMITS, readYouTube } from '/shared/board.js';
+import { emptyCategory, emptyClue, isEmptySlide, isPlayable, LAYOUTS, LIMITS, mediaOf, readYouTube, slidesOf, slideWords } from '/shared/board.js';
 import { api, ask, h, logo, toast, tryTo } from '../lib/dom.js';
 import { makeSlide } from '../lib/slide.js';
-
-const ACCEPT = { image: 'image/png,image/jpeg,image/gif,image/webp,image/avif', audio: 'audio/*,.mp3,.wav,.ogg,.m4a,.flac', video: 'video/mp4,video/webm' };
-const MAX_MB = 50;
+import { ACCEPT, upload as send } from '../lib/upload.js';
 
 export async function editor(app, id) {
   let { board, version } = await api(`/api/boards/${id}`).catch((error) => { if (error.status === 401) location.href = '/'; throw error; });
@@ -13,11 +11,13 @@ export async function editor(app, id) {
   // Saving
 
   const saved = h('span.saved', { role: 'status' }, 'Saved');
+  const savedToo = h('span.saved', { role: 'status' }, 'Saved'); // the same, in the advanced editor
+  const say = (words) => { saved.textContent = words; savedToo.textContent = words; };
   let [timer, saving, dirty, stuck] = [null, false, false, false];
   function changed() {
     dirty = true;
     if (stuck) return;
-    saved.textContent = 'Saving…';
+    say('Saving…');
     clearTimeout(timer);
     timer = setTimeout(save, 700);
   }
@@ -27,10 +27,10 @@ export async function editor(app, id) {
     [saving, dirty] = [true, false];
     try {
       ({ version } = await api(`/api/boards/${id}`, { method: 'PUT', body: { version, board } }));
-      if (!dirty) saved.textContent = 'Saved';
+      if (!dirty) say('Saved');
     } catch (error) {
       dirty = true;
-      saved.textContent = 'Not saved';
+      say('Not saved');
       if ([400, 401, 404, 409].includes(error.status)) {
         stuck = error.status !== 400;
         toast(error.message, true);
@@ -58,7 +58,8 @@ export async function editor(app, id) {
     h('main.editor', {}, h('div.section-head', {}, progress, tools), h('div.edit-scroll', {}, grid), h('p.hint', {}, 'Click a square to write its question and answer. Empty squares can’t be picked in a game.')));
 
   const rows = () => round.categories[0].clues.length;
-  const summary = (slide) => slide.text.trim() || { image: 'Image', audio: 'Audio', video: 'Video', youtube: 'YouTube video' }[slide.media?.kind] || '';
+  const isEmpty = (clue, side) => slidesOf(clue, side).every(isEmptySlide);
+  const summary = (clue) => slidesOf(clue, 'question').map(slideWords).find(Boolean) ?? '';
   function draw() {
     const all = round.categories.flatMap((c) => c.clues);
     progress.textContent = `${all.filter(isPlayable).length} of ${all.length} questions written`;
@@ -73,8 +74,8 @@ export async function editor(app, id) {
       ...Array.from({ length: rows() }, (_, r) => round.categories.map(({ clues }, c) => {
         const clue = clues[r];
         const done = isPlayable(clue);
-        return h('button.edit-cell', { class: done ? `hue-${c} done` : '', 'aria-label': `${clue.value} points: ${summary(clue.question) || 'empty'}`, onclick: () => openClue(c, r) },
-          h('strong', {}, String(clue.value)), h('span', {}, summary(clue.question) || 'Add a question'), done && isEmptySlide(clue.answer) && h('em', {}, 'No answer yet'));
+        return h('button.edit-cell', { class: done ? `hue-${c} done` : '', 'aria-label': `${clue.value} points: ${summary(clue) || (done ? 'a slide' : 'empty')}`, onclick: () => openClue(c, r) },
+          h('strong', {}, String(clue.value)), h('span', {}, summary(clue) || (done ? 'A slide' : 'Add a question')), done && isEmpty(clue, 'answer') && h('em', {}, 'No answer yet'));
       })).flat());
     tools.replaceChildren(
       h('button.button', { disabled: round.categories.length >= LIMITS.categories, onclick() { round.categories.push(emptyCategory(round.categories[0].clues.map((x) => x.value))); update(); } }, 'Add category'),
@@ -84,7 +85,7 @@ export async function editor(app, id) {
   }
   const update = () => { draw(); changed(); };
   function move(from, to) { round.categories.splice(to, 0, ...round.categories.splice(from, 1)); update(); }
-  const written = (clues) => clues.filter((x) => !isEmptySlide(x.question) || !isEmptySlide(x.answer)).length;
+  const written = (clues) => clues.filter((x) => !isEmpty(x, 'question') || !isEmpty(x, 'answer')).length;
   async function removeCategory(c) {
     const n = written(round.categories[c].clues);
     if (n && !await ask('Remove this category?', { text: `Its ${n === 1 ? 'question goes' : `${n} questions go`} with it.`, yes: 'Remove', danger: true })) return;
@@ -143,23 +144,17 @@ export async function editor(app, id) {
       async function upload(file) {
         if (!file) return;
         const kinds = LAYOUTS[slide.layout].media;
-        if (file.size > MAX_MB * 1e6) return void toast(`That file is too big. The most is ${MAX_MB} MB.`, true);
         const status = dialog.querySelector('.drop-status');
         uploading?.abort();
-        const request = new XMLHttpRequest(); // fetch can't tell how far an upload is
-        uploading = request;
-        request.open('POST', '/api/media');
-        request.upload.onprogress = (e) => { if (status && e.lengthComputable) status.textContent = `Uploading, ${Math.round((e.loaded / e.total) * 100)}%`; };
-        request.onload = () => {
-          uploading = null;
-          let result = {};
-          try { result = JSON.parse(request.responseText); } catch { /* shown below */ }
-          if (request.status !== 201) { toast(result.error ?? 'The upload didn’t work.', true); return build(); }
-          if (!kinds.includes(result.kind)) { toast(`That’s ${result.kind === 'image' ? 'an image' : result.kind === 'audio' ? 'a sound' : 'a video'}, which doesn’t fit this layout.`, true); return build(); }
-          setMedia({ kind: result.kind, file: result.file });
-        };
-        request.onerror = () => { uploading = null; toast('The upload didn’t work. Check your connection.', true); build(); };
-        request.send(file);
+        uploading = new AbortController();
+        const { signal } = uploading;
+        try {
+          const media = await send(file, { signal, progress: (n) => { if (status) status.textContent = `Uploading, ${n}%`; } });
+          if (!media || signal.aborted) return;
+          if (kinds.includes(media.kind)) return setMedia(media);
+          toast(`That’s ${media.kind === 'image' ? 'an image' : media.kind === 'audio' ? 'a sound' : 'a video'}, which doesn’t fit this layout.`, true);
+        } catch (error) { toast(error.message, true); }
+        build();
       }
       function mediaFields() {
         const kinds = LAYOUTS[slide.layout].media;
@@ -184,11 +179,28 @@ export async function editor(app, id) {
         return h('div.field', {}, drop, picker, link);
       }
 
-      const text = h('textarea', { value: slide.text, maxLength: LIMITS.text, rows: slide.layout === 'text' ? 6 : 3, placeholder: side === 'question' ? 'What is the question?' : 'What is the answer?', oninput() { slide.text = this.value; changed(); clearTimeout(previewTimer); if (preview && !isEmptySlide(slide) && !stage.querySelector('.preview-empty')) preview.setText(slide.text); else showPreview(slide); } });
-      const tab = (name, label) => h('button', { role: 'tab', 'aria-selected': String(side === name), onclick() { side = name; build(); } }, label, isEmptySlide(clue[name]) ? null : h('i.dot', { title: 'Written' }));
+      const free = slide.layout === 'free';
+      const count = slidesOf(clue, side).length;
+      const advanced = tryTo(async () => {
+        const { openAdvanced } = await import('./advanced.js');
+        await openAdvanced({ clue, side, hue: c, title: `${category.name || `Category ${c + 1}`} for ${clue.value}`, saved: savedToo, changed });
+        build();
+      });
+      /** An advanced slide back to a simple one, with its words and its first picture, sound or video. */
+      async function simplify() {
+        if (!await ask('Make this a simple slide?', { text: 'It keeps its words and its first picture, sound or video. Everything else on it is lost.', yes: 'Make it simple', danger: true })) return;
+        const media = mediaOf(slide)[0] ?? null;
+        const layout = Object.keys(LAYOUTS).find((x) => (media ? LAYOUTS[x].media.includes(media.kind) : x === 'text'));
+        clue[side] = { layout, text: isEmptySlide(slide) ? '' : slide.objs.some((o) => o.type === 'box' || o.type === 'table') ? slideWords({ ...slide, bgMedia: null, objs: slide.objs.filter((o) => !o.media) }).slice(0, LIMITS.text) : '', media };
+        changed();
+        build();
+      }
+
+      const text = !free && h('textarea', { value: slide.text, maxLength: LIMITS.text, rows: slide.layout === 'text' ? 6 : 3, placeholder: side === 'question' ? 'What is the question?' : 'What is the answer?', oninput() { slide.text = this.value; changed(); clearTimeout(previewTimer); if (preview && !isEmptySlide(slide) && !stage.querySelector('.preview-empty')) preview.update(slide); else showPreview(slide); } });
+      const tab = (name, label) => h('button', { role: 'tab', 'aria-selected': String(side === name), onclick() { side = name; build(); } }, label, isEmpty(clue, name) ? null : h('i.dot', { title: 'Written' }));
       dialog.onpaste = (event) => {
         const file = [...event.clipboardData.files][0];
-        if (file && LAYOUTS[slide.layout].media.length && !slide.media) { event.preventDefault(); upload(file); }
+        if (file && !free && LAYOUTS[slide.layout].media.length && !slide.media) { event.preventDefault(); upload(file); }
       };
       dialog.replaceChildren(
         h('header', { class: `hue-${c}` },
@@ -197,17 +209,20 @@ export async function editor(app, id) {
         h('div.clue-editor-body', {},
           h('div.fields', {},
             h('div.tabs', { role: 'tablist' }, tab('question', 'Question'), tab('answer', 'Answer')),
-            h('fieldset.layouts', {}, h('legend', {}, 'Layout'), Object.entries(LAYOUTS).map(([layout, { name }]) => h('label', {}, h('input', { type: 'radio', name: 'layout', checked: slide.layout === layout, onchange: () => setLayout(layout) }), h(`span.layout-icon.icon-${layout}`, { 'aria-hidden': 'true' }, h('i'), h('i')), h('span', {}, name)))),
+            count > 1 && h('p.more-slides', {}, h('strong', {}, `This ${side} has ${count} slides.`), ' Here you see the first. The others are in the advanced editor.'),
+            free && [h('p', {}, 'This slide was made in the advanced editor.'), h('div.row', {}, h('button.button.primary', { onclick: advanced }, 'Open the advanced editor'), h('button.button', { onclick: simplify }, 'Make it simple'))],
+            !free && [h('fieldset.layouts', {}, h('legend', {}, 'Layout'), Object.entries(LAYOUTS).map(([layout, { name }]) => h('label', {}, h('input', { type: 'radio', name: 'layout', checked: slide.layout === layout, onchange: () => setLayout(layout) }), h(`span.layout-icon.icon-${layout}`, { 'aria-hidden': 'true' }, h('i'), h('i')), h('span', {}, name)))),
             mediaFields(),
-            h('label.field', {}, h('span', {}, slide.layout === 'text' ? 'Text' : 'Text (optional)'), text)),
+            h('label.field', {}, h('span', {}, slide.layout === 'text' ? 'Text' : 'Text (optional)'), text),
+            h('div.go-advanced', {}, h('button.button', { onclick: advanced }, 'Advanced'), h('p.hint', {}, 'Put things anywhere, use shapes and tables, or add more slides.'))]),
           h('div.preview', {}, stage, side === 'answer' && h('p.hint', {}, 'Only the host sees this until they show the answer.'))));
       showPreview(slide);
-      if (dialog.open && matchMedia('(pointer: fine)').matches) text.focus();
+      if (text && dialog.open && matchMedia('(pointer: fine)').matches) text.focus();
     }
     document.body.append(dialog);
     build();
     dialog.showModal();
-    if (matchMedia('(pointer: fine)').matches) dialog.querySelector('.fields textarea').focus();
+    if (matchMedia('(pointer: fine)').matches) dialog.querySelector('.fields textarea')?.focus();
   }
   draw();
 }

@@ -1,6 +1,6 @@
 // The rules of a game, as plain functions on one plain object: no sockets, no timers, no clock (rooms.js has those).
 // Whoever answers and scores is a "contestant": a team when teams are on, or else a player.
-import { isPlayable } from '../shared/board.js';
+import { isPlayable, mediaOf, slidesOf } from '../shared/board.js';
 import { problem } from './problem.js';
 
 export const LIMITS = { players: 40, teams: 8, name: 20 };
@@ -121,16 +121,53 @@ export function pick(game, c, r) {
   if (game.used.includes(key(c, r))) throw problem('That one has been played.', 409);
   if (!isPlayable(clue)) throw problem('That clue has no question.', 409);
   game.phase = 'clue';
-  game.clue = { seq: ++game.seq, c, r, value: clue.value, stage: 'loading', side: 'question', showAt: null, openAt: null, out: [], buzz: null, order: [], result: null, media: null };
+  game.clue = { seq: ++game.seq, c, r, value: clue.value, stage: 'loading', side: 'question', n: 0, step: 0, showAt: null, openAt: null, out: [], buzz: null, order: [], result: null, media: null };
 }
 const current = (game, ...stages) => {
   if (!game.clue) throw problem('No clue is open.', 409);
   if (stages.length && !stages.includes(game.clue.stage)) throw problem("That can't be done right now.", 409);
   return game.clue;
 };
-export const slideOf = (game, side = game.clue.side) => grid(game)[game.clue.c].clues[game.clue.r][side];
-const plays = (slide) => ['audio', 'video', 'youtube'].includes(slide.media?.kind);
-const playFrom = (slide, at) => (plays(slide) ? { playing: true, pos: slide.media.start ?? 0, at } : null);
+const slides = (game, side = game.clue.side) => slidesOf(grid(game)[game.clue.c].clues[game.clue.r], side);
+/** The slide that's up. Games saved before a side could have several slides have no `n` or `step`. */
+export const slideOf = (game) => slides(game)[game.clue.n ?? 0];
+export const questionMedia = (game) => slides(game, 'question').flatMap(mediaOf);
+const plays = (media) => ['audio', 'video', 'youtube'].includes(media?.kind);
+/** What starts by itself. On an advanced slide everything shares one clock, and `from` says where on it each step came in. */
+function playFrom(slide, at) {
+  if (slide.layout === 'free') return playsAt(slide, 0) ? { playing: true, pos: 0, at, from: {} } : null;
+  return plays(slide.media) ? { playing: true, pos: slide.media.start ?? 0, at } : null;
+}
+const playsAt = (slide, step) => slide.objs.some((o) => o.step === step && plays(o.media));
+/** The next click's parts of the slide that's up, or undefined. */
+const nextStep = (game) => {
+  const slide = slideOf(game);
+  if (slide.layout !== 'free') return undefined;
+  return slide.objs.map((o) => o.step).filter((step) => step > (game.clue.step ?? 0)).sort((a, b) => a - b)[0];
+};
+/** What the host's next click does: 'part', 'slide' or null. */
+const nextIs = (game) => (nextStep(game) !== undefined ? 'part' : (game.clue.n ?? 0) + 1 < slides(game).length ? 'slide' : null);
+
+function turnTo(game, n, at) { Object.assign(game.clue, { n, step: 0 }); game.clue.media = playFrom(slideOf(game), at); }
+/** Brings in the slide's next part, or else the next slide of the question or the answer. */
+export function next(game, at) {
+  const clue = current(game, 'question', 'open', 'answer');
+  const step = nextStep(game);
+  if (step === undefined) {
+    if (!nextIs(game)) throw problem('That was the last slide.', 409);
+    return turnTo(game, (clue.n ?? 0) + 1, at);
+  }
+  clue.step = step;
+  if (!playsAt(slideOf(game), step)) return;
+  const pos = clue.media ? place(clue.media, at) : 0;
+  clue.media = { playing: true, pos, at, from: { ...clue.media?.from, [step]: pos } };
+}
+/** To the start of this slide, or from there to the slide before. */
+export function back(game, at) {
+  const clue = current(game, 'question', 'open', 'answer');
+  if (!clue.step && !clue.n) throw problem('This is the first slide.', 409);
+  turnTo(game, clue.step ? clue.n : clue.n - 1, at);
+}
 
 export function show(game, at) {
   const clue = current(game, 'loading');
@@ -171,8 +208,8 @@ export function judge(game, right, at) {
 }
 export function reveal(game, at) {
   const clue = current(game, 'question', 'open', 'buzzed');
-  const answer = grid(game)[clue.c].clues[clue.r].answer;
-  Object.assign(clue, { stage: 'answer', side: 'answer', buzz: null, openAt: null, media: playFrom(answer, at) });
+  Object.assign(clue, { stage: 'answer', side: 'answer', buzz: null, openAt: null });
+  turnTo(game, 0, at);
 }
 /** Back to the board. `played: false` puts the clue back, for one picked by mistake. */
 export function close(game, played = true) {
@@ -194,25 +231,32 @@ export function setTurn(game, id) {
   game.turn = id;
 }
 
+const place = (media, at) => (media.playing ? media.pos + Math.max(0, at - media.at) / 1000 : media.pos);
 /** What's playing is a position and the moment it was there, so every page can work out where to be. */
 export function setMedia(game, action, at, pos) {
   const { media } = game.clue ?? {};
   if (!media) return;
-  const now = media.playing ? media.pos + Math.max(0, at - media.at) / 1000 : media.pos;
+  const now = place(media, at);
   if (action === 'play') Object.assign(media, media.playing ? {} : { playing: true, at });
   else if (action === 'pause') Object.assign(media, { playing: false, pos: now, at });
-  else if (action === 'restart') Object.assign(media, { playing: true, pos: slideOf(game).media.start ?? 0, at });
+  else if (action === 'restart') Object.assign(media, { playing: true, pos: media.from ? Math.max(0, ...Object.values(media.from)) : slideOf(game).media.start ?? 0, at });
   else if (action === 'skip') Object.assign(media, { pos: Math.max(0, now + (Number.isFinite(pos) ? pos : 0)), at });
   else throw problem('Unknown action.');
 }
 
+/** A slide as it's shown now: without the host's notes and the parts still to come. While it loads, players don't get its words. */
+function shown(game, wordless) {
+  const slide = slideOf(game);
+  if (slide.layout !== 'free') return wordless ? { ...slide, text: '' } : slide;
+  const { notes, ...rest } = slide;
+  return { ...rest, objs: slide.objs.filter((o) => o.step <= (game.clue.step ?? 0) && (!wordless || o.media)) };
+}
 /**
  * What one person may see. Only the host gets answers and names of clues that aren't open. While a clue loads, the others get
  * its picture or video to load, but not its words.
  */
 export function view(game, { host = false, you = null, online = () => true } = {}) {
   const { clue } = game;
-  const slide = clue && slideOf(game);
   return {
     code: game.code, title: game.board.title, phase: game.phase, settings: game.settings, host, you, turn: game.turn, scores: game.scores,
     players: game.players.map((p) => ({ id: p.id, name: p.name, color: p.color, team: p.team, online: online(p) })),
@@ -223,9 +267,10 @@ export function view(game, { host = false, you = null, online = () => true } = {
     })),
     clue: clue && {
       ...clue, category: grid(game)[clue.c].name,
-      slide: clue.stage === 'loading' && !host ? { ...slide, text: '' } : slide,
-      answer: host ? slideOf(game, 'answer') : null,
-      question: host ? slideOf(game, 'question') : null,
+      slide: shown(game, clue.stage === 'loading' && !host),
+      // Pictures of the question's later slides, so they're there at once. Their names give nothing away
+      preload: clue.side === 'question' ? questionMedia(game).filter((m) => m.kind === 'image').map((m) => m.file) : [],
+      ...(host && { answers: slides(game, 'answer'), notes: slideOf(game).notes ?? '', next: nextIs(game), n: clue.n ?? 0, count: slides(game).length }),
     },
   };
 }

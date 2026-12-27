@@ -53,7 +53,7 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
     rules.pick(room.game, c, r);
     for (const page of room.pages) page.ready = null;
     clearTimeout(room.loadTimer);
-    room.loadTimer = setTimeout(() => showNow(room), rules.slideOf(room.game).media ? timing.loading : 0);
+    room.loadTimer = setTimeout(() => showNow(room), rules.questionMedia(room.game).length ? timing.loading : 0);
   }
   function showNow(room) {
     clearTimeout(room.loadTimer);
@@ -121,13 +121,15 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
     lock: (room) => rules.closeBuzzers(room.game),
     judge: (room, m) => rules.judge(room.game, m.right === true, soon()),
     reveal: (room) => rules.reveal(room.game, soon()),
+    next: (room) => rules.next(room.game, soon()),
+    back: (room) => rules.back(room.game, soon()),
     close: (room, m) => rules.close(room.game, m.played !== false),
     restore: (room, m) => rules.restore(room.game, m.c, m.r),
     score: (room, m) => rules.setScore(room.game, m.id, m.score),
     turn: (room, m) => rules.setTurn(room.game, m.id ?? null),
     media: (room, m) => rules.setMedia(room.game, m.action, m.action === 'pause' ? now() : soon(), m.pos),
   };
-  const keepsPresses = new Set(['settings', 'renameTeam', 'score', 'turn', 'media']);
+  const keepsPresses = new Set(['settings', 'renameTeam', 'score', 'turn', 'media', 'next', 'back']);
   function somebody(room, id) {
     const player = rules.playerById(room.game, id);
     if (!player) throw problem("They aren't in this game.");
