@@ -64,8 +64,10 @@ export async function host(app, code) {
   });
 
   const KEYS = { ' ': 'Space', ArrowRight: '→', ArrowLeft: '←' };
-  const button = (label, key, kind, act) => h('button.control', { class: kind, 'data-key': key.toLowerCase(), 'data-keep': label, onclick: act }, h('span', {}, label), h('kbd', {}, KEYS[key] ?? key));
+  const button = (label, key, kind, act, more) => h('button.control', { class: kind, 'data-key': key.toLowerCase(), 'data-keep': label, onclick: act, ...more }, h('span', {}, label), h('kbd', {}, KEYS[key] ?? key));
   let byHand = false;
+  let stepped = ''; // the question that has had something to click through. Its buttons then stay until it's over
+  const canStep = (stage) => ['question', 'open', 'answer', 'info', 'writing', 'locked'].includes(stage);
   // The answer's slides, small, with everything on them that comes in by click. Pressing one shows it big, on this screen only
   const hasLook = (slide) => slide.layout === 'free' || Boolean(slide.media);
   const whole = (slide) => (slide.layout === 'free' ? atStep(slide, Infinity) : slide);
@@ -97,10 +99,10 @@ export async function host(app, code) {
     }
     return [
       d.kind !== 'intro' && h('div.crib', {}, h('small', {}, 'Answer'), d.answers.some(hasLook) ? [d.crib && h('p', {}, d.crib), h('div.crib-slides', {}, d.answers.map(answerSlide))] : h('p', {}, d.crib || 'Nothing written')),
-      d.notes && h('div.crib.crib-notes', {}, h('small', {}, 'Your notes'), h('p', {}, d.notes)),
-      (d.next || d.back) && ['question', 'open', 'answer', 'info', 'writing', 'locked'].includes(stage) && h('div.steps', {}, d.count > 1 && h('small', {}, `Slide ${d.n + 1} of ${d.count}`),
-        d.next && button({ play: 'Play', part: 'Show the next part', slide: 'Next slide' }[d.next], 'ArrowRight', stage === 'info' ? 'go' : '', () => send('next')),
-        d.back && button('Go back', 'ArrowLeft', '', () => send('back'))),
+      // Both buttons stay in their place, on and off, so clicking through never lands on another one
+      d.stepped && h('div.steps', {}, h('small', {}, d.count > 1 ? `Slide ${d.n + 1} of ${d.count}` : 'On this slide'), h('div.step-pair', {},
+        button('Back', 'ArrowLeft', '', () => send('back'), { disabled: !d.back || !canStep(stage) }),
+        button({ play: 'Play', part: 'Next part', slide: 'Next slide' }[d.next] ?? 'Next', 'ArrowRight', stage === 'info' && d.next ? 'go' : '', () => send('next'), { disabled: !d.next || !canStep(stage), 'data-keep': 'next' }))),
       stage === 'loading' && h('p.waiting', {}, 'Loading on everyone’s devices…'),
       stage === 'question' && !d.allOut && button('Open buzzers', ' ', 'go', () => send('open')),
       stage === 'question' && d.allOut && h('p.waiting', {}, 'Everyone has had a go.'),
@@ -112,6 +114,7 @@ export async function host(app, code) {
       stage === 'writing' && [h('p.waiting.live', {}, `${d.answered} of ${d.of} have written something`), button('Time’s up', ' ', 'go', () => send('lockFinal', { locked: true }))],
       stage === 'locked' && [h('p', {}, 'Mark the answers below, before or after showing the right one.'), button('Show the answer', 'A', 'go', () => send('reveal')), !d.marked && h('button.link', { onclick: () => send('lockFinal', { locked: false }) }, 'Give them more time')],
       stage === 'answer' && (d.kind === 'final' ? button('Finish the game', 'F', d.marked >= d.of ? 'go' : '', async () => { if (d.marked >= d.of || await ask('Not every answer is marked', { text: 'Finish anyway?', yes: 'Finish' })) send('finish'); }) : button('Back to the board', ' ', 'go', () => send('close'))),
+      d.notes && h('div.crib.crib-notes', {}, h('small', {}, 'Your notes'), h('p', {}, d.notes)),
       d.media && h('div.media-controls', {}, h('small', {}, 'Playback, for everyone'), h('div.row', {},
         h('button.button.dark', { onclick: () => send('media', { action: d.playing ? 'pause' : 'play' }) }, d.playing ? 'Pause' : 'Play'),
         h('button.button.dark', { onclick: () => send('media', { action: 'skip', pos: -5 }) }, 'Back 5 s'), h('button.button.dark', { onclick: () => send('media', { action: 'restart' }) }, 'Restart'))),
@@ -146,7 +149,10 @@ export async function host(app, code) {
       scores.set(list);
       if (s.phase === 'over') { results.set({ list: list.list }); clue.clear(); over.set({}); put(stage, results.el); put(side, over.el); } else {
         const x = s.clue;
+        const id = x && [x.kind, s.round, x.c, x.r].join();
+        if (x && (x.next || x.n || x.step)) stepped = id; else if (!x) stepped = '';
         controls.set({
+          stepped: Boolean(x) && stepped === id,
           phase: s.phase, stage: x?.stage, answers: x?.answers, crib: x?.crib, notes: x?.notes, next: x?.next, n: x?.n, count: x?.count, back: Boolean(x?.n || x?.step), buzzer: x?.buzz && playerName(s, x.buzz.player), media: Boolean(x?.media), playing: x?.media?.playing,
           allOut: Boolean(x) && s.players.length > 0 && contestants(s).every((y) => x.out.includes(y.id) || x.blocked?.includes(y.id)), turn: s.turn && nameOf(s, s.turn),
           rounds: s.rounds, round: s.round, nextRound: s.rounds[s.round + 1], hasIntro: s.has.intro, canFinal: s.has.final && !Object.values(s.final?.sheets ?? {}).some((y) => y.share !== undefined),
