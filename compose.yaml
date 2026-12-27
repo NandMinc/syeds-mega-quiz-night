@@ -13,5 +13,5 @@ services:
       - /CHANGE/path/to/quiz-night:/data # must be writable by 568:568
     environment:
       PUBLIC_URL: https://CHANGE.example.com
-      ALLOWED_EMAILS: CHANGE@example.com
+      ALLOWED_EMAILS: CHANGE@example.com # the admins; they invite everyone else
     env_file: /CHANGE/path/to/quiz-night.env # GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET
