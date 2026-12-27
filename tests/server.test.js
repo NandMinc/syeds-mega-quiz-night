@@ -100,9 +100,7 @@ describe('buzzing', () => {
     host.send('open');
     const { clue } = await honest.until((s) => s.clue?.stage === 'open');
     await sleep(Math.max(0, clue.openAt - now()) + 400);
-    honest.send('buzz', { at: now() });
-    await sleep(20);
-    honest.send('buzz', { at: now() });
+    honest.send('buzz', { at: now() }); // both together: with timers this coarse, a pause could outlast the wait for late presses
     cheat.send('buzz', { at: clue.openAt + 1 }); // "I pressed 400 ms ago"
     const s = await host.until((x) => x.clue?.stage === 'buzzed');
     const { ms } = s.clue.order.find((o) => s.players.find((p) => p.id === o.player).name === 'Cheat') ?? {};
