@@ -3,18 +3,21 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { cleanBoard, emptyBoard, isPlayable } from '../shared/board.js';
 import * as google from './google.js';
+import { fetchPublic } from './link.js';
 import { problem } from './problem.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 const MAX_BOARDS = 200;
-const MAX_BOARD = 4e6; // bytes
+const MAX_BOARD = 4e6;
+const MAX_DECK = 300e6; // a Google Slides file, which only passes through
 const MAX_MEMBERS = 100; // if the invite link gets around, the uploads still can't fill the disk
-const SHARED = new Set(['/shared/board.js', '/shared/free.js']); // the only files outside site/ that pages may load
+const SHARED = new Set(['/shared/board.js', '/shared/cards.js', '/shared/free.js']); // the only files outside site/ that pages may load
 const files = new Map(); // path → { stamp, body, tag }
 
 async function load(path) {
@@ -45,6 +48,12 @@ const same = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), 
 
 export function createApp({ config, store, media, rooms }) {
   const socket = config.origin.replace(/^http/, 'ws'); // older Safari doesn't count it as 'self'
+  const fetching = new Set(); // people the server is getting something for
+  async function oneAtATime(user, work) {
+    if (fetching.has(user)) throw problem('Wait for your other link to finish.', 429);
+    fetching.add(user);
+    try { return await work(); } finally { fetching.delete(user); }
+  }
   const HEADERS = {
     'Content-Security-Policy': `default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ${socket}; frame-src https://www.youtube-nocookie.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
     'X-Content-Type-Options': 'nosniff',
@@ -63,7 +72,7 @@ export function createApp({ config, store, media, rooms }) {
   const inviteLink = () => `${config.origin}/invite/${store.invite()}`;
   const isInvited = (request) => same(readCookie(request, 'invite'), store.invite());
 
-  async function api(request, path, json) {
+  async function api(request, response, path, json) {
     const { method } = request;
     if (method !== 'GET' && request.headers.origin !== config.origin) throw problem('Not from this site.', 403);
     const is = (m, pattern) => (method === m ? pattern.exec(path) : null);
@@ -74,6 +83,8 @@ export function createApp({ config, store, media, rooms }) {
       return json({ user: me?.email ?? null, google: config.google !== null, dev: config.devLogin, admin: me?.admin || undefined, invited: (!me && isInvited(request)) || undefined });
     }
     if ((match = is('GET', /^\/api\/games\/([A-Za-z]{4})$/))) return json(rooms.about(match[1]));
+
+    if ((match = is('POST', /^\/api\/games\/([A-Za-z]{4})\/picture$/))) return json(await rooms.picture(match[1], request.headers['x-player'], request, media), 201);
 
     const user = person(request);
     if (!user) throw problem('Sign in first.', 401);
@@ -95,8 +106,9 @@ export function createApp({ config, store, media, rooms }) {
       return json({
         games: rooms.hostedBy(user.id),
         boards: store.boards(user.id).map(({ id, title, changed, board }) => {
-          const { categories } = board.rounds[0];
-          return { id, title, changed, categories: categories.map((c) => c.name), rows: categories[0].clues.length, filled: categories.map((c) => c.clues.map(isPlayable)) };
+          const [{ categories }] = board.rounds;
+          const all = board.rounds.flatMap((r) => r.categories.flatMap((c) => c.clues));
+          return { id, title, changed, categories: categories.map((c) => c.name), rows: categories[0].clues.length, filled: categories.map((c) => c.clues.map(isPlayable)), boards: board.rounds.length, written: all.filter(isPlayable).length, questions: all.length, final: Boolean(board.final && isPlayable(board.final)) };
         }),
       });
     }
@@ -130,11 +142,24 @@ export function createApp({ config, store, media, rooms }) {
       }
     }
     if (is('POST', /^\/api\/media$/)) return json(await media.save(user.id, request), 201);
+    if (is('POST', /^\/api\/media\/link$/)) {
+      const { url } = await readJson(request);
+      return json(await oneAtATime(user.id, async () => media.save(user.id, await fetchPublic(url))), 201);
+    }
+    if ((match = is('GET', /^\/api\/google-slides\/([\w-]{20,100})$/))) {
+      return oneAtATime(user.id, async () => {
+        const deck = await fetchPublic(`https://docs.google.com/presentation/d/${match[1]}/export/pptx`, (host) => host === 'docs.google.com' || host.endsWith('.googleusercontent.com'));
+        if (!/presentationml/.test(deck.headers['content-type'] ?? '')) { deck.destroy(); throw problem('Google didn’t give those slides. Share them so that anyone with the link can view, or download them as PowerPoint and drop the file here.'); }
+        response.writeHead(200, { ...HEADERS, 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' });
+        let size = 0;
+        await pipeline(deck, async function* (chunks) { for await (const chunk of chunks) { size += chunk.length; if (size > MAX_DECK) throw new Error('too big'); yield chunk; } }, response, { signal: AbortSignal.timeout(300_000) }).catch(() => {});
+      });
+    }
     if (is('POST', /^\/api\/games$/)) {
       const { board: id } = await readJson(request);
       const found = store.board(user.id, String(id));
       if (!found) throw problem('That board is gone.', 404);
-      if (!found.board.rounds[0].categories.some((c) => c.clues.some(isPlayable))) throw problem('Write at least one question first.');
+      if (!found.board.rounds.some((r) => r.categories.some((c) => c.clues.some(isPlayable)))) throw problem('Write at least one question first.');
       return json({ code: rooms.create(user.id, found.board) }, 201);
     }
     if ((match = is('DELETE', /^\/api\/games\/([A-Za-z]{4})$/))) { rooms.end(match[1], user.id); return json({}); }
@@ -189,7 +214,7 @@ export function createApp({ config, store, media, rooms }) {
       const url = new URL(request.url, config.origin);
       const path = url.pathname;
       if (path === '/healthz') return send(200, 'ok', 'text/plain');
-      if (path.startsWith('/api/')) return await api(request, path, json);
+      if (path.startsWith('/api/')) return await api(request, response, path, json);
       if (path.startsWith('/auth/')) return await auth(request, response, url);
       if (request.method !== 'GET' && request.method !== 'HEAD') throw problem('Not allowed.', 405);
       if (path.startsWith('/media/')) return await media.send(path.slice(7), request, response, HEADERS);

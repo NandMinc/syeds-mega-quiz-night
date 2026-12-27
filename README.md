@@ -2,11 +2,16 @@
 
 Make quiz boards and play them live with friends. One person hosts, and everyone else joins with a four-letter code and gets a buzzer.
 
-- Boards of 1 to 8 categories and 1 to 8 rows (5 by 5, 100 to 500 points, to start with)
-- Slides with text, images, sound, and uploaded or YouTube video, shown to everyone at the same moment
-- An advanced slide editor for when that isn't enough: things anywhere, shapes, tables, several slides per question, parts that come in one by one, host notes
+- Boards of 1 to 8 categories and 1 to 8 rows (5 by 5, 100 to 500 points, to start with), and up to 4 boards in a game, each with its own points
+- Rules slides before the game, and a final question with secret wagers and written answers
+- Gimmicks: items and classes you make up, like bringing a friend along or a character with perks. For anything else there are points by hand, dice, and letting someone answer
+- Import from PowerPoint or Google Slides, with pictures, sound, video and clicks
+- Slides with text, images, sound, and video, uploaded or from a link (of a YouTube video you can use only the sound), shown to everyone at the same moment
+- An advanced slide editor for when that isn't enough: things anywhere, shapes, tables, several slides per question, parts and lines that come and go by click, clips that wait, host notes
+- Questions where everyone sends in text or pictures instead, in order of arrival, with full or half points
 - Buzzers that go by when you pressed, not how fast your connection is
 - Teams, or everyone for themselves
+- Light or dark, by your system or your choice
 
 Board makers sign in with Google after opening an invite link, which the site's admins find on the start page. Players need no account.
 

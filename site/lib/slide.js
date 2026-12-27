@@ -27,7 +27,7 @@ export function makeSlide(slide, { controls = false } = {}) {
   const el = h('div.slide', { class: `layout-${slide.layout}` });
   const player = slide.media && makeMedia(slide.media, controls);
   setText(slide.text);
-  if (player) el.append(h('div.slide-media', { class: `kind-${slide.media.kind}` }, player.el));
+  if (player) el.append(h('div.slide-media', { class: `kind-${slide.media.sound ? 'audio' : slide.media.kind}` }, player.el));
   else if (slide.layout !== 'text') el.classList.add('no-media');
   el.append(text);
   return {
@@ -62,6 +62,7 @@ function makeMedia(media, controls) {
   };
 }
 
+const bars = () => h('div.record', { 'aria-hidden': 'true' }, Array.from({ length: 7 }, () => h('span')));
 function makePlayer(media, controls) {
   if (media.kind === 'youtube') return youTube(media, controls);
   const src = `/media/${media.file}`;
@@ -69,11 +70,11 @@ function makePlayer(media, controls) {
     const img = h('img', { src, alt: '', draggable: false });
     return { el: img, ready: img.decode().catch(() => {}), volume() {} };
   }
-  const isVideo = media.kind === 'video';
+  const isVideo = media.kind === 'video' && !media.sound;
   const av = h(isVideo ? 'video' : 'audio', { src, preload: 'auto', controls, playsInline: true });
   av.volume = volume;
   const blocked = h('button.unblock', { hidden: true, onclick() { blocked.hidden = true; av.play().catch(() => {}); } }, 'Tap to turn on sound');
-  const el = h('div.av', {}, isVideo ? av : [h('div.record', { 'aria-hidden': 'true' }, h('span'), h('span'), h('span'), h('span'), h('span'), h('span'), h('span')), av], blocked);
+  const el = h('div.av', {}, isVideo ? av : [bars(), av], blocked);
   const seek = (to) => { if (Math.abs(av.currentTime - to) > 0.3 && !(av.duration <= to)) av.currentTime = to; };
   return {
     el,
@@ -95,7 +96,8 @@ function makePlayer(media, controls) {
 function youTube(media, controls) {
   const query = new URLSearchParams({ enablejsapi: 1, origin: location.origin, playsinline: 1, rel: 0, controls: controls ? 1 : 0, disablekb: controls ? 0 : 1, start: media.start, ...(media.end ? { end: media.end } : {}) });
   const frame = h('iframe', { src: `${YOUTUBE}/embed/${media.id}?${query}`, allow: 'autoplay; encrypted-media; picture-in-picture', title: 'Video', referrerPolicy: 'strict-origin-when-cross-origin' });
-  const el = h('div.av', { class: controls ? '' : 'follows' }, frame);
+  // Only heard: the picture stays under the bars, unless the browser wants a tap on the player first
+  const el = h('div.av', { class: [controls ? '' : 'follows', media.sound ? 'only-sound' : ''].join(' ') }, media.sound && bars(), frame);
   let loaded = false;
   const post = (data) => { if (loaded) frame.contentWindow?.postMessage(JSON.stringify(data), YOUTUBE); };
   const command = (func, ...args) => post({ event: 'command', func, args });

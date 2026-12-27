@@ -1,15 +1,14 @@
 // The advanced editor: things anywhere on a slide, and several slides per question. The simple one (editor.js) opens it.
 // It works on a copy of the clue's slides, and writes it back after each change. A simple slide that isn't changed stays simple.
-import { emptySlide, readYouTube, setSlides, slidesOf } from '/shared/board.js';
-import { BG, FONTS, GRADIENTS, MOST, parasOf, SHAPES, SHEET, wordsOf } from '/shared/free.js';
+import { emptySlide, fitMedia, setSlides, slidesOf } from '/shared/board.js';
+import { atStep, BG, FONTS, GRADIENTS, MOST, parasOf, SHAPES, SHEET, stepsOf, wordsOf } from '/shared/free.js';
 import { ask, h, toast } from '../lib/dom.js';
 import { drawWords, makeSheet } from '../lib/free.js';
 import { makeSlide } from '../lib/slide.js';
-import { ACCEPT, upload } from '../lib/upload.js';
+import { ACCEPT, fromLink, upload } from '../lib/upload.js';
 import { between, readWords, restyle, selectWords, splice } from '../lib/words.js';
 
 const { w: W, h: H } = SHEET;
-const SIDES = ['question', 'answer'];
 const SIZES = [18, 24, 28, 32, 40, 48, 56, 64, 80, 96, 120, 160];
 const COLORS = ['#ffffff', '#bdb3dc', '#655b82', '#1b1430', '#2a2147', '#000000', '#ffc233', '#ff8a6b', '#f0324b', '#ff9ac0', '#dd97ff', '#9dadff', '#5cc8ff', '#48d9ac', '#34c77b', '#a5dc55'];
 const THEMES = [
@@ -58,6 +57,15 @@ const LAYOUTS = {
   full: ['Full picture', () => [image(0, 0, W, H), box(0, 560, W, 160, { fill: '#1b1430', size: 48 })]],
 };
 const isMedia = (o) => 'media' in o;
+/** The kinds of media that go in a place. */
+const KINDS = { image: ['image'], video: ['video', 'youtube'], audio: ['audio', 'youtube', 'video'] };
+const byLines = (o) => Boolean(o.paras?.some((p) => p.step));
+const countLines = (o) => (o.paras ?? []).filter((p) => wordsOf([p]).trim()).length;
+/** Lines come in one click after another: from click 1, or after the box itself if that comes in by a click. */
+function numberLines(o, on = true) {
+  let n = o.step;
+  o.paras = o.paras.map(({ step, ...p }, i) => { if (!on || !wordsOf([p]).trim() || (i === 0 && o.step)) return p; n = Math.min(MOST.steps, n + 1); return { ...p, step: n }; });
+}
 const isBlank = (o) => (o.type === 'box' ? !wordsOf(o.paras).trim() : isMedia(o) && !o.media);
 
 /** A simple slide as an advanced one, looking about the same. */
@@ -70,7 +78,8 @@ function toFree(slide) {
   const paras = parasOf(text);
   if (layout === 'text' || !media) return sheetOf(box(50, 30, 1180, 660, { ...look, paras }));
   const place = !text ? [50, 30, 1180, 660] : layout === 'split' ? [665, 30, 565, 660] : [50, 30, 1180, 540];
-  const thing = media.kind === 'image' ? image(...place, { fit: 'contain', media }) : media.kind === 'audio' ? sound(...(text ? [500, 120, 280, 280] : [490, 210, 300, 300]), media) : film(...place, media);
+  const thing = media.kind === 'image' ? image(...place, { fit: 'contain', media }) : media.kind === 'audio' || media.sound ? sound(...(text ? [500, 120, 280, 280] : [490, 210, 300, 300]), media) : film(...place, media);
+  if (media.wait) { delete (thing.media = { ...media }).wait; thing.play = 1; }
   return clone(sheetOf(...(text ? [layout === 'split' ? box(50, 30, 565, 660, { ...look, size: Math.min(77, look.size), paras }) : box(50, 580, 1180, 110, { size: 46, paras })] : []), thing));
 }
 
@@ -80,9 +89,10 @@ const loadStyles = () => styles ??= new Promise((done, fail) => {
   document.head.append(h('link', { rel: 'stylesheet', href: '/advanced.css', onload: done, onerror() { this.remove(); styles = null; fail(new Error('The advanced editor didn’t load. Check your connection.')); } }));
 });
 
-/** Resolves once it's closed. `changed()` is called after each change to `clue`, and `saved` shows whether that's saved. */
-export async function openAdvanced({ clue, side: startSide, hue, title, saved, changed }) {
+/** `only` is a name when there's just one row of slides, without an answer. Resolves once it's closed. `changed()` is called after each change to `clue`, and `saved` shows whether that's saved. */
+export async function openAdvanced({ clue, side: startSide, only = null, hue, title, saved, changed }) {
   await loadStyles();
+  const SIDES = only ? ['question'] : ['question', 'answer'];
   const leaving = new AbortController();
   const { signal } = leaving;
   const listen = (target, type, work, capture = false) => target.addEventListener(type, work, { signal, capture });
@@ -326,9 +336,11 @@ export async function openAdvanced({ clue, side: startSide, hue, title, saved, c
 
   let pause;
   const wordsEl = () => sheet.nodes.get(editing)?.words;
+  let linesWere = 0;
   function startEdit(id, e) {
     const o = find(id);
     if (!o || o.lock) return;
+    linesWere = countLines(o);
     [sel, editing, picked] = [[id], id, null];
     const { el, words } = sheet.nodes.get(id);
     if (o.type === 'table') {
@@ -371,6 +383,8 @@ export async function openAdvanced({ clue, side: startSide, hue, title, saved, c
     if (!editing) return;
     readBack();
     const node = sheet.nodes.get(editing);
+    const written = find(editing);
+    if (written && byLines(written) && countLines(written) !== linesWere) numberLines(written);
     [editing, picked] = [null, null];
     if (node) {
       node.drawn = null; // draws it afresh from what was read
@@ -515,15 +529,18 @@ export async function openAdvanced({ clue, side: startSide, hue, title, saved, c
       return { media, s: SIDES.some((side) => doc[side].includes(s)) ? s : slide() };
     } catch (error) { toast(error.message, true); return null; } finally { busy.textContent = ''; }
   }
-  async function pickFor(o) { const file = await choosing(o.type); if (file) await takeFile(file, null, o.id); }
-  const addFile = async (kind) => { const file = await choosing(kind); if (file) await takeFile(file); };
-  async function takeFile(file, spot = null, into = null) {
+  async function pickFor(o) { const file = await choosing(o.type); if (file) await takeFile(file, null, o.id, o.type); }
+  const addFile = async (kind) => { const file = await choosing(kind); if (file) await takeFile(file, null, null, kind); };
+  async function takeFile(file, spot = null, into = null, want = null) {
     const first = sel;
     const got = await send(file);
     if (!got) return;
-    const { media, s } = got;
-    const fits = (o) => o.type === media.kind;
-    let size = media.kind === 'audio' ? [260, 260] : [800, 450];
+    const { s } = got;
+    // A video file picked as a sound is only heard
+    const type = want === 'audio' && got.media.kind === 'video' ? 'audio' : got.media.kind;
+    const media = fitMedia(got.media, KINDS[type]);
+    const fits = (o) => o.type === type;
+    let size = type === 'audio' ? [260, 260] : [800, 450];
     if (media.kind === 'image') {
       const img = new Image();
       img.src = `/media/${media.file}`;
@@ -538,19 +555,24 @@ export async function openAdvanced({ clue, side: startSide, hue, title, saved, c
     if (target) { target.media = media; if (s === slide()) sel = [target.id]; return commit(); }
     if (s.objs.length >= MOST.objs) return toast(`A slide holds at most ${MOST.objs} things.`, true);
     const [x, y] = [Math.round((spot?.x ?? W / 2) - size[0] / 2), Math.round((spot?.y ?? H / 2) - size[1] / 2)];
-    const o = { image: () => image(x, y, ...size, { media }), video: () => film(x, y, ...size, media), audio: () => sound(x, y, ...size, media) }[media.kind]();
+    const o = { image: () => image(x, y, ...size, { media }), video: () => film(x, y, ...size, media), audio: () => sound(x, y, ...size, media) }[type]();
     s.objs.push(o);
     if (s === slide()) sel = [o.id];
     commit();
   }
-  async function addYouTube() {
-    const link = await ask('Paste a YouTube link', { yes: 'Add', input: { type: 'url', maxLength: 300, placeholder: 'https://www.youtube.com/watch?v=…' } });
+  /** A video, or only the sound, from YouTube or a link to a file. */
+  async function addLink(type) {
+    const link = await ask(type === 'audio' ? 'Paste a link to YouTube or a sound file' : 'Paste a link to YouTube or a video file', { text: type === 'audio' ? 'Of a video, only the sound is played.' : '', yes: 'Add', input: { type: 'url', maxLength: 1000, placeholder: 'https://…' } });
     if (!link || signal.aborted) return;
-    const found = readYouTube(link);
-    if (!found) return toast('That isn’t a YouTube video link.', true);
-    const media = { kind: 'youtube', ...found, end: 0 };
-    const into = [...chosen(), ...slide().objs].find((o) => o.type === 'video' && !o.media);
-    if (into) { into.media = media; sel = [into.id]; commit(); } else add(film(240, 135, 800, 450, media));
+    let media;
+    try {
+      busy.textContent = 'Getting it…';
+      media = fitMedia(await fromLink(link), KINDS[type]);
+      if (!media) throw new Error(type === 'audio' ? 'That link doesn’t lead to a sound.' : 'That link doesn’t lead to a video.');
+    } catch (error) { return toast(error.message, true); } finally { busy.textContent = ''; }
+    if (signal.aborted) return;
+    const into = [...chosen(), ...slide().objs].find((o) => o.type === type && !o.media);
+    if (into) { into.media = media; sel = [into.id]; commit(); } else add(type === 'audio' ? sound(510, 230, 260, 260, media) : film(240, 135, 800, 450, media));
   }
   async function backPicture() {
     const file = await choosing('image');
@@ -705,7 +727,8 @@ export async function openAdvanced({ clue, side: startSide, hue, title, saved, c
   const orderItems = () => [['Bring to front', () => order('front'), { key: 'Ctrl+Shift+Up' }], ['Bring forward', () => order('up'), { key: 'Ctrl+Up' }], ['Send backward', () => order('down'), { key: 'Ctrl+Down' }], ['Send to back', () => order('back'), { key: 'Ctrl+Shift+Down' }]];
   const alignItems = () => [['Left', () => align('l')], ['Centre', () => align('cx')], ['Right', () => align('r')], null, ['Top', () => align('t')], ['Middle', () => align('cy')], ['Bottom', () => align('b')], null, ['Spread out sideways', () => spread('x'), { off: sel.length < 3 }], ['Spread out up and down', () => spread('y'), { off: sel.length < 3 }]];
   const lineItems = () => [['Line', () => addLine(null)], ['Arrow', () => addLine('end')], ['Arrow both ways', () => addLine('both')], ['Dashed line', () => addLine(null, true)]];
-  const videoItems = () => [['Video file', () => addFile('video'), { icon: 'video' }], ['YouTube video', addYouTube, { icon: 'video' }]];
+  const videoItems = () => [['Video file', () => addFile('video'), { icon: 'video' }], ['Video from a link', () => addLink('video'), { icon: 'video' }]];
+  const soundItems = () => [['Sound file', () => addFile('audio'), { icon: 'sound' }], ['Sound from a link', () => addLink('audio'), { icon: 'sound' }]];
   const shapeItems = () => Object.entries(SHAPES).map(([k, name]) => [name, () => addShape(k)]);
   function arrangeItems() {
     const off = !sel.length;
@@ -719,7 +742,7 @@ export async function openAdvanced({ clue, side: startSide, hue, title, saved, c
   const MENUS = {
     Edit: () => [['Undo', undo, { key: 'Ctrl+Z', off: !undos.length }], ['Redo', redo, { key: 'Ctrl+Y', off: !redos.length }], null, ...thingItems(), null, ['Select everything', all, { key: 'Ctrl+A' }]],
     View: () => [['Fit to window', () => { zoom = 0; fit(); }, { on: !zoom }], ...[0.5, 1, 1.5, 2].map((z) => [`${z * 100}%`, () => { zoom = z; fit(); }, { on: zoom === z }]), null, ['Grid', () => { gridOn = !gridOn; gridlines.hidden = !gridOn; }, { on: gridOn }], ['Snap to guides', () => { snapping = !snapping; }, { on: snapping }], null, ['Show as players see it', () => show()]],
-    Insert: () => [['Text', addText, { icon: 'text' }], ['Picture', () => addFile('image'), { icon: 'image' }], ...videoItems(), ['Sound', () => addFile('audio'), { icon: 'sound' }], ['Table', addTable, { icon: 'table' }], null, ...shapeItems(), null, ...lineItems()],
+    Insert: () => [['Text', addText, { icon: 'text' }], ['Picture', () => addFile('image'), { icon: 'image' }], ...videoItems(), ...soundItems(), ['Table', addTable, { icon: 'table' }], null, ...shapeItems(), null, ...lineItems()],
     Format: () => { const off = textish()[0]?.type !== 'box'; return [['Bold', () => toggle('bold'), { key: 'Ctrl+B', off }], ['Italic', () => toggle('italic'), { key: 'Ctrl+I', off }], ['Underline', () => toggle('underline'), { key: 'Ctrl+U', off }], ['Strikethrough', strike, { off }], null, ['Copy the look', startBrush, { off: sel.length !== 1 }], ['Clear the look of picked words', plain, { off }]]; },
     Arrange: arrangeItems,
   };
@@ -747,7 +770,7 @@ export async function openAdvanced({ clue, side: startSide, hue, title, saved, c
     const row = (work) => () => { endEdit(); work(find(one.id).cells); commit(); };
     const groups = [
       [tool('Undo', undo, { i: 'undo', off: !undos.length, key: 'Ctrl+Z' }), tool('Redo', redo, { i: 'redo', off: !redos.length, key: 'Ctrl+Y' }), tool('Copy the look', startBrush, { i: 'brush', off: !one })],
-      [tool('Add text', addText, { i: 'text', text: 'Text' }), tool('Add a picture', () => addFile('image'), { i: 'image', text: 'Picture' }), drop('Add a shape', () => list(shapeItems()), { i: 'shape', text: 'Shape' }), drop('Add a line', () => list(lineItems()), { i: 'line' }), drop('Add a video', () => list(videoItems()), { i: 'video' }), tool('Add a sound', () => addFile('audio'), { i: 'sound' }), tool('Add a table', addTable, { i: 'table' })],
+      [tool('Add text', addText, { i: 'text', text: 'Text' }), tool('Add a picture', () => addFile('image'), { i: 'image', text: 'Picture' }), drop('Add a shape', () => list(shapeItems()), { i: 'shape', text: 'Shape' }), drop('Add a line', () => list(lineItems()), { i: 'line' }), drop('Add a video', () => list(videoItems()), { i: 'video' }), drop('Add a sound', () => list(soundItems()), { i: 'sound' }), tool('Add a table', addTable, { i: 'table' })],
       [drop('Layout', layoutMenu, { i: 'layout', text: 'Layout' }), drop('Theme', themeMenu, { i: 'theme', text: 'Theme' }), drop('Background', backMenu, { i: 'fill', text: 'Background' })],
       t && [
         drop('Font', () => list(Object.entries(FONTS).map(([k, { name, css }]) => [name, () => style({ font: k }), { on: lookNow('font') === k, style: `font-family:${css}` }])), { text: FONTS[lookNow('font')].name }),
@@ -789,15 +812,21 @@ export async function openAdvanced({ clue, side: startSide, hue, title, saved, c
     const num = (label, k, least = -4000, most = 4000) => field(label, { type: 'number', value: Math.round(o[k]), 'data-k': k, onchange() { set(k, clamp(Math.round(Number(this.value) || 0), least, most)); commit(); } });
     const slider = (label, k, min, max, step) => field(label, { type: 'range', min, max, step, value: o[k], 'data-k': k, oninput() { set(k, Number(this.value)); live(); }, onchange: () => commit() });
     const check = (label, k) => h('label.check', {}, h('input', { type: 'checkbox', checked: Boolean(o[k]), 'data-k': k, onchange() { set(k, this.checked); commit(); } }), label);
-    const choice = (label, k, options, read = (x) => x) => h('label', {}, label, h('select', { 'data-k': k, onchange() { set(k, read(this.value)); commit(); } }, options.map(([v, name]) => h('option', { value: v, selected: String(o[k] ?? '') === String(v) }, name))));
+    const clicks = (after = 0) => Array.from({ length: Math.min(MOST.steps, Math.max(9, after + 5, ...stepsOf(slide()).map((n) => n + 1))) }, (_, i) => [i + 1, `On click ${i + 1}`]).filter(([n]) => n > after);
+    const choice = (label, k, options, read = (x) => x, then = null) => h('label', {}, label, h('select', { 'data-k': k, onchange() { const v = read(this.value); if (then) endEdit(); set(k, v); then?.(); commit(); } }, options.map(([v, name]) => h('option', { value: v, selected: String(o[k] ?? '') === String(v) }, name))));
     const time = (label, k) => field(label, { type: 'number', min: 0, max: 86399, value: o.media[k] || '', placeholder: k === 'end' ? 'End' : '0', 'data-k': k, onchange() { o.media[k] = clamp(Math.round(Number(this.value) || 0), 0, 86399); commit(); } });
     const one = things.length === 1;
     const pictures = things.every((x) => x.type === 'image');
     panel.replaceChildren(...[
       h('h2', {}, one ? NAMES[o.type] : `${things.length} things`),
       one && [h('h3', {}, 'Size and place'), h('div.adv-nums', {}, num('Across', 'x'), num('Down', 'y'), num('Width', 'w', 10, 5000), num('Height', 'h', 10, 5000), num('Turn (°)', 'r', -360, 360))],
-      one && o.media?.kind === 'youtube' && [h('h3', {}, 'YouTube'), h('div.adv-nums', {}, time('Start (seconds)', 'start'), time('Stop (seconds)', 'end')), h('p.hint', {}, 'YouTube shows the video’s title for a moment. If that gives the answer away, upload the video instead.')],
-      h('h3', {}, 'When it appears'), choice('Shows up', 'step', [[0, 'With the slide'], ...Array.from({ length: MOST.steps }, (_, i) => [i + 1, `On click ${i + 1}`])], Number), h('p.hint', {}, 'In a game, the host clicks to bring in each part.'),
+      one && o.media?.kind === 'youtube' && [h('h3', {}, 'YouTube'), h('div.adv-nums', {}, time('Start (seconds)', 'start'), time('Stop (seconds)', 'end')), !o.media.sound && h('p.hint', {}, 'YouTube shows the video’s title for a moment. If that gives the answer away, upload the video instead.')],
+      h('h3', {}, 'When'),
+      choice('Appears', 'step', [[0, 'With the slide'], ...clicks()], Number, () => { for (const x of chosen()) if (byLines(x)) numberLines(x); }),
+      choice('Goes away', 'until', [['', 'Never'], ...clicks(o.step)], (v) => Number(v) || undefined),
+      things.every((x) => x.type === 'video' || x.type === 'audio') && choice('Starts playing', 'play', [['', 'When it appears'], ...clicks(o.step)], (v) => Number(v) || undefined),
+      one && o.type === 'box' && h('label.check', {}, h('input', { type: 'checkbox', checked: byLines(o), 'data-k': 'lines', onchange() { const on = this.checked; endEdit(); numberLines(find(o.id), on); commit(); } }), 'Lines come in one by one'),
+      h('p.hint', {}, 'In a game, the host clicks through these.'),
       h('h3', {}, 'Look'), slider('See-through', 'opacity', 0.1, 1, 0.05), check('Shadow', 'shadow'), check('Lock in place', 'lock'), one && o.type === 'table' && check('Coloured top row', 'headRow'),
       pictures && [h('h3', {}, 'Crop'), slider('Zoom', 'zoom', 1, 4, 0.05), slider('Left or right', 'px', 0, 100, 1), slider('Up or down', 'py', 0, 100, 1), choice('Frame', 'mask', [['', 'Square corners'], ['round', 'Round corners'], ['circle', 'Circle']], (v) => v || null),
         h('h3', {}, 'Picture effects'), slider('Brightness', 'bright', 0, 2, 0.05), slider('Blur', 'blur', 0, 60, 1), check('Black and white', 'gray'), check('Flip sideways', 'flipX'), check('Flip upside down', 'flipY')],
@@ -838,7 +867,7 @@ export async function openAdvanced({ clue, side: startSide, hue, title, saved, c
     const here = { ...cur };
     return [['Add a slide after this one', () => addSlide(cur.side)], ['Duplicate slide', copySlide], null,
       ['Move earlier', () => moveSlide(here, { ...here, n: here.n - 1 }), { off: here.n === 0 }], ['Move later', () => moveSlide(here, { ...here, n: here.n + 1 }), { off: here.n === slides().length - 1 }],
-      [`Move to the ${other}`, () => moveSlide(here, { side: other, n: other === 'answer' ? 0 : doc.question.length })], null, ['Delete slide', dropSlide]];
+      ...(only ? [] : [[`Move to the ${other}`, () => moveSlide(here, { side: other, n: other === 'answer' ? 0 : doc.question.length })]]), null, ['Delete slide', dropSlide]];
   }
   const thumbs = new Map(); // place → { json, el }
   let carried = null;
@@ -846,7 +875,7 @@ export async function openAdvanced({ clue, side: startSide, hue, title, saved, c
     const json = JSON.stringify(doc[side][n]);
     let had = thumbs.get(`${side} ${n}`);
     if (had?.json !== json) { const mini = makeSheet({ still: true }); mini.draw(doc[side][n]); had = { json, el: mini.el }; thumbs.set(`${side} ${n}`, had); }
-    const label = `${side === 'question' ? 'Question' : 'Answer'} slide ${n + 1}`;
+    const label = `${only ? '' : side === 'question' ? 'Question slide ' : 'Answer slide '}${n + 1}`;
     return h('button.adv-slide', { 'aria-current': cur.side === side && cur.n === n ? 'true' : null, 'aria-label': label, title: 'Drag to move, right-click for more', draggable: true, onclick: () => go(side, n),
       ondragstart(e) { carried = { side, n }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', label); }, ondragend() { carried = null; },
       ondragover(e) { if (carried) { e.preventDefault(); this.classList.add('onto'); } }, ondragleave() { this.classList.remove('onto'); },
@@ -855,7 +884,7 @@ export async function openAdvanced({ clue, side: startSide, hue, title, saved, c
   }
   function drawStrip() {
     const more = h('button.adv-tool.more', { 'aria-label': 'Slide options', onclick: () => openPop(more, list(slideItems())) }, 'Slide');
-    strip.replaceChildren(...SIDES.map((side) => { const label = `Add ${side === 'question' ? 'a question' : 'an answer'} slide`; return h('section', { class: cur.side === side ? 'here' : '' }, h('h3', {}, side === 'question' ? 'Question' : 'Answer'), doc[side].map((_, n) => thumb(side, n)), h('button.adv-plus', { title: label, 'aria-label': label, disabled: doc[side].length >= MOST.slides, onclick: () => addSlide(side) }, '+')); }), more);
+    strip.replaceChildren(...SIDES.map((side) => { const label = `Add ${only ? 'a' : side === 'question' ? 'a question' : 'an answer'} slide`; return h('section', { class: cur.side === side ? 'here' : '' }, h('h3', {}, only ?? (side === 'question' ? 'Question' : 'Answer')), doc[side].map((_, n) => thumb(side, n)), h('button.adv-plus', { title: label, 'aria-label': label, disabled: doc[side].length >= MOST.slides, onclick: () => addSlide(side) }, '+')); }), more);
   }
 
   /** The slides one click at a time, from the one that's open. */
@@ -868,8 +897,8 @@ export async function openAdvanced({ clue, side: startSide, hue, title, saved, c
     let view = null;
     const screen = h('div.slide-frame');
     const tip = h('p');
-    const steps = () => pages[i].s.objs.map((o) => o.step).filter((n) => n > step).sort((a, b) => a - b);
-    const visible = () => ({ ...pages[i].s, objs: pages[i].s.objs.filter((o) => o.step <= step) });
+    const steps = () => stepsOf(pages[i].s).filter((n) => n > step);
+    const visible = () => atStep(pages[i].s, step);
     const say = () => { tip.textContent = `${steps().length ? 'Click to show the next part.' : i === pages.length - 1 ? 'Click to close.' : pages[i + 1].side === pages[i].side ? 'Click for the next slide.' : 'Click to show the answer.'} Press Esc to close.`; };
     const put = () => { step = 0; view?.destroy(); view = makeSlide(visible(), { controls: true }); screen.replaceChildren(view.el); say(); page.focus(); };
     function next(e) {

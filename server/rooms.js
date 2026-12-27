@@ -17,7 +17,7 @@ export const TIMING = {
   ping: 2500,
   forget: 12 * 3600_000, // a game nobody has touched
 };
-const LIMITS = { games: 100, pages: 100, perSecond: 40 };
+const LIMITS = { games: 100, pages: 100, perSecond: 40, picture: 5e6, pictures: 60e6, perQuestion: 12 }; // pictures: bytes in a whole game
 const hash = (secret) => createHash('sha256').update(secret).digest('hex');
 /** Counts up steadily, unlike Date.now(), which jumps when the computer's clock is corrected. */
 const steady = () => performance.timeOrigin + performance.now();
@@ -26,7 +26,7 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
   const rooms = new Map();
 
   function open(game) {
-    const room = { game, pages: new Set(), used: Date.now(), presses: [], pressTimer: null, loadTimer: null, saveTimer: null, locked: new Map() };
+    const room = { game, pages: new Set(), used: Date.now(), presses: [], pressTimer: null, loadTimer: null, saveTimer: null, locked: new Map(), pictures: new Map(), pictureBytes: 0 };
     rooms.set(game.code, room);
     return room;
   }
@@ -51,6 +51,11 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
 
   function pick(room, c, r) {
     rules.pick(room.game, c, r);
+    load(room);
+  }
+  /** Gives pages time to load a slide's files, if it was just put up. */
+  function load(room) {
+    if (room.game.clue?.stage !== 'loading') return;
     for (const page of room.pages) page.ready = null;
     clearTimeout(room.loadTimer);
     room.loadTimer = setTimeout(() => showNow(room), rules.questionMedia(room.game).length ? timing.loading : 0);
@@ -113,7 +118,21 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
       rules.removePlayer(room.game, id);
       for (const page of room.pages) if (page.player === id) { page.player = null; page.send({ t: 'kicked' }); }
     },
-    start: (room) => rules.start(room.game),
+    start: (room) => { rules.start(room.game); load(room); },
+    intro: (room) => { rules.intro(room.game); load(room); },
+    round: (room, m) => rules.setRound(room.game, m.n),
+    final: (room) => rules.startFinal(room.game),
+    finalQuestion: (room) => { rules.finalQuestion(room.game); load(room); },
+    lockFinal: (room, m) => rules.lockFinal(room.game, m.locked === true),
+    reply: (room, m) => rules.setReply(room.game, m.kind),
+    markSent: (room, m) => rules.markSent(room.game, m.n, m.share),
+    mark: (room, m) => rules.mark(room.game, m.id, m.share),
+    give: (room, m) => rules.give(room.game, m.id, m.share),
+    call: (room, m) => rules.callOn(room.game, m.player, now()),
+    giveCard: (room, m) => rules.giveCard(room.game, m.player, m.card, m.add === true),
+    flip: (room) => rules.flip(room.game),
+    roll: (room, m) => rules.roll(room.game, m.from, m.to),
+    drawPlayer: (room) => rules.drawPlayer(room.game),
     finish: (room) => rules.finish(room.game),
     resume: (room) => rules.resume(room.game),
     pick: (room, m) => pick(room, m.c, m.r),
@@ -129,7 +148,7 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
     turn: (room, m) => rules.setTurn(room.game, m.id ?? null),
     media: (room, m) => rules.setMedia(room.game, m.action, m.action === 'pause' ? now() : soon(), m.pos),
   };
-  const keepsPresses = new Set(['settings', 'renameTeam', 'score', 'turn', 'media', 'next', 'back']);
+  const keepsPresses = new Set(['settings', 'renameTeam', 'score', 'turn', 'media', 'next', 'back', 'give', 'giveCard', 'flip', 'roll', 'drawPlayer']);
   function somebody(room, id) {
     const player = rules.playerById(room.game, id);
     if (!player) throw problem("They aren't in this game.");
@@ -143,6 +162,12 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
     player ??= rules.addPlayer(room.game, hash(key), name);
     page.player = player.id;
     changed(room);
+  }
+
+  /** Only pictures this player uploaded for this very question. */
+  function sendIn(room, player, { text, files = [] }) {
+    if (!Array.isArray(files) || files.some((x) => { const p = room.pictures.get(x); return p?.player !== player.id || p.seq !== room.game.clue?.seq; })) throw problem('Add your pictures again.');
+    rules.sendIn(room.game, player, { text, files: [...new Set(files)] }, now());
   }
 
   function receive(room, page, m) {
@@ -173,6 +198,11 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
     if (!player) return;
     if (m.t === 'buzz') return press(room, page, m.at);
     if (m.t === 'rename') rules.rename(room.game, player, m.name);
+    else if (m.t === 'wager') rules.wager(room.game, player, m.n);
+    else if (m.t === 'write') rules.write(room.game, player, m.text);
+    else if (m.t === 'send') sendIn(room, player, m);
+    else if (m.t === 'choose') rules.chooseCard(room.game, player, m.card);
+    else if (m.t === 'card') rules.useCard(room.game, player, m.card, m.target ?? null);
     else if (m.t === 'team' && room.game.phase === 'lobby') rules.setTeam(room.game, player, m.team);
     else return;
     changed(room);
@@ -216,6 +246,25 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
       const room = get(code);
       if (room.game.host !== user) throw problem('Only the host can do that.', 403);
       drop(room);
+    },
+
+    /** Saves a picture a player wants to send in. Players have no account, so their key says who they are, and it counts for the host. */
+    async picture(code, key, request, media) {
+      const room = get(code);
+      const player = typeof key === 'string' && room.game.players.find((p) => p.secret === hash(key));
+      if (!player) throw problem('Join the game first.', 403);
+      if (room.game.clue?.reply !== 'image' || !rules.canSend(room.game, player)) throw problem("You can't send pictures now.", 409);
+      const { seq } = room.game.clue;
+      const size = Number(request.headers['content-length']);
+      if (!(size > 0)) throw problem('That file is empty or broken.', 411);
+      if (size > LIMITS.picture) throw problem(`That picture is too big. The most is ${LIMITS.picture / 1e6} MB.`, 413);
+      if ([...room.pictures.values()].filter((p) => p.player === player.id && p.seq === seq).length >= LIMITS.perQuestion || room.pictureBytes + size > LIMITS.pictures) throw problem('That’s too many pictures.', 429);
+      room.pictureBytes += size;
+      try {
+        const { file } = await media.save(room.game.host, request, { who: `${room.game.code} ${player.id}`, most: LIMITS.picture, only: 'image' });
+        room.pictures.set(file, { player: player.id, seq });
+        return { file };
+      } catch (error) { room.pictureBytes -= size; throw error; }
     },
 
     /** Connects a page. Returns { receive, gone }. `send` gets objects and `end` closes the connection. */

@@ -1,7 +1,9 @@
 // A player's page: pick a name, wait in the lobby, then watch and buzz.
-import { api, ask, h, logo, region, toast } from '../lib/dom.js';
+import { isUsable, needsClue, needsTarget } from '/shared/cards.js';
+import { api, ask, h, logo, pickOne, region, toast } from '../lib/dom.js';
 import { alarm, connect } from '../lib/live.js';
-import { boardData, connection, makeBoard, makeClue, makeResults, makeScores, nameOf, playerName, scoreData, volumeControl } from '../lib/stage.js';
+import { boardData, connection, makeBoard, makeClue, makeNews, makeResults, makeScores, makeSent, makeSheets, nameOf, playerName, scoreData, sentRows, sheetRows, volumeControl } from '../lib/stage.js';
+import { ACCEPT, sendPicture } from '../lib/upload.js';
 
 /** Says who this browser is, so a reload or a lost connection keeps your seat. */
 function myKey() {
@@ -52,7 +54,87 @@ export async function play(app, code) {
     h('section.panel', {}, h('h2', {}, d.teams.length ? 'Pick a team' : `${d.players.length} ${d.players.length === 1 ? 'player' : 'players'}`),
       d.teams.length
         ? h('div.teams', {}, d.teams.map((t) => { const mine = d.players.some((p) => p.id === d.you && p.team === t.id); return h('button.team', { class: `hue-${t.color} ${mine ? 'chosen' : ''}`, 'aria-pressed': String(mine), 'data-keep': t.id, onclick: () => live.send({ t: 'team', team: t.id }) }, h('span.team-name', {}, t.name), h('span', {}, d.players.filter((p) => p.team === t.id).map((p) => p.name).join(', ') || 'Nobody yet')); }))
-        : h('ul.people', {}, d.players.map((p) => h('li.person', { class: `hue-${p.color} ${p.online ? '' : 'away'}` }, p.id === d.you ? `${p.name} (you)` : p.name))))]);
+        : h('ul.people', {}, d.players.map((p) => h('li.person', { class: `hue-${p.color} ${p.online ? '' : 'away'}` }, p.id === d.you ? `${p.name} (you)` : p.name)))),
+    d.choices.length > 0 && h('section.panel', {}, h('h2', {}, 'Choose yours'), h('div.hand', {}, d.choices.map((card) => cardButton(card, { chosen: d.hand.some((x) => x.card === card.id), act: () => live.send({ t: 'choose', card: card.id }) }))))]);
+
+  // Gimmicks
+
+  const cardButton = (card, { chosen, act, note = '', off = false }) => h('button.gimmick', { class: card.kind, 'aria-pressed': chosen === undefined ? null : String(chosen), disabled: off || !act, 'data-keep': card.id, onclick: act }, h('strong', {}, card.name, note && h('small', {}, note)), h('span', {}, card.text));
+  async function useCard(card) {
+    let target;
+    if (needsTarget(card)) {
+      const me = s.players.find((p) => p.id === s.you);
+      target = await pickOne(card.name, s.players.filter((p) => p.id !== s.you && (!s.settings.teams || p.team !== me.team)).map((p) => ({ value: p.id, name: p.name })), 'On who?');
+      if (!target) return;
+    } else if (!await ask(`Use ${card.name}?`, { text: card.text, yes: 'Use it' })) return;
+    live.send({ t: 'card', card: card.id, ...(target && { target }) });
+  }
+  const hand = region('section.hand', (d) => [
+    ...d.hand.map(({ card, left }) => ({ card: d.cards.find((x) => x.id === card), left })).filter((x) => x.card).map(({ card, left }) => cardButton(card, {
+      act: isUsable(card) ? () => useCard(card) : null, off: left === 0 || (needsClue(card) && !d.clueUp), note: !isUsable(card) ? '' : left === null ? 'Any time' : left === 0 ? 'Used' : `${left} left` })),
+    ...d.choices.map((card) => cardButton(card, { note: 'Choose', act: async () => { if (await ask(`Choose ${card.name}?`, { text: card.text, yes: 'Choose' })) live.send({ t: 'choose', card: card.id }); } }))]);
+  /** Cards to choose from: all of them before the game, and only the kinds they have none of after that. */
+  function choices() {
+    const all = s.cards.filter((x) => x.deal === 'choose');
+    return s.phase === 'lobby' ? all : all.filter((x) => !all.some((y) => y.kind === x.kind && s.hand.some((z) => z.card === y.id)));
+  }
+
+  // The final question
+
+  let sending;
+  const sendAnswer = (text) => { if (s.clue?.stage === 'writing') live.send({ t: 'write', text }); }; // time may have run out while typing
+  const final = region('section.final', (d) => {
+    if (d.stage === 'wager') {
+      const input = h('input', { type: 'number', min: 0, max: d.most, step: 1, required: true, inputMode: 'numeric', 'aria-label': 'Your wager', value: d.wager ?? '' });
+      return h('form.panel', { onsubmit(event) { event.preventDefault(); live.send({ t: 'wager', n: Number(input.value) }); } }, h('h2', {}, 'Your wager'), h('p', {}, `From 0 to ${d.most}. The others can’t see it.`), input, h('button.button.primary.big', {}, d.wager === null ? 'Wager' : 'Change wager'), d.wager !== null && h('p', {}, `You wagered ${d.wager}.`));
+    }
+    const text = h('textarea', { rows: 4, maxLength: 300, value: d.locked ? d.answer : drafts.get(d.seq) ?? d.answer, disabled: d.locked, 'aria-label': 'Your answer', placeholder: d.locked ? 'No answer' : 'Write your answer', oninput() { drafts.set(d.seq, this.value); clearTimeout(sending); sending = setTimeout(() => sendAnswer(this.value), 250); }, onchange() { clearTimeout(sending); sendAnswer(this.value); } });
+    return h('div.panel', {}, h('h2', {}, 'Your answer'), text, h('p', {}, d.locked ? 'Answers are in.' : 'It’s sent as you type. The others can’t see it.'));
+  });
+  const drafts = new Map(); // clue → what's typed, so a redraw doesn't lose it
+  const sheets = makeSheets();
+  const sent = makeSent();
+
+  // Questions where everyone sends in an answer
+
+  const MOST_PICTURES = 4;
+  let draft = { seq: null, text: '', files: [], sending: 0, last: 0 };
+  async function addPictures(list) {
+    const mine = draft;
+    for (const file of [...list].filter((x) => x.type.startsWith('image/')).slice(0, Math.max(0, MOST_PICTURES - mine.files.length - mine.sending))) {
+      mine.sending += 1;
+      render();
+      try { mine.files.push(await sendPicture(code, myKey(), file)); } catch (error) { toast(error.message, true); }
+      mine.sending -= 1;
+      render();
+    }
+  }
+  const reply = region('section.reply', (d) => {
+    const change = d.mine && d.mine.share === undefined;
+    if (d.done) return h('div.panel', {}, h('h2', {}, d.done));
+    const pictures = d.kind === 'image' && [
+      h('div.sent-pictures', {}, d.files.map((file, i) => h('button', { 'aria-label': `Take picture ${i + 1} off`, title: 'Take it off', onclick() { draft.files = draft.files.filter((x) => x !== file); render(); } }, h('img', { src: `/media/${file}`, alt: '' }), h('span', { 'aria-hidden': 'true' }, '×')))),
+      h('label.drop.add-pictures', { class: d.files.length + d.sending >= MOST_PICTURES ? 'off' : '' }, h('input', { type: 'file', accept: ACCEPT.image, multiple: true, disabled: d.files.length + d.sending >= MOST_PICTURES || !d.open, onchange() { addPictures(this.files); this.value = ''; } }),
+        h('strong', {}, d.sending ? 'Sending your picture…' : 'Add a picture'), h('span', {}, `Choose, drop or paste. Up to ${MOST_PICTURES}`))];
+    return h('form.panel', { onsubmit(event) { event.preventDefault(); live.send({ t: 'send', text: draft.text, files: draft.files }); } },
+      h('h2', {}, change ? 'Sent!' : 'Your answer'),
+      h('p', {}, !d.open ? 'You can send it when the host says go.' : change ? 'Sending again replaces it, with the new time.' : d.mine ? 'That one is marked. You can try again.' : 'The others can’t see it until it’s marked.'),
+      h('textarea', { rows: 3, maxLength: 500, value: draft.text, 'data-keep': 'reply', 'aria-label': 'Your answer', placeholder: d.kind === 'image' ? 'Anything to say with it?' : 'Write your answer', oninput() { draft.text = this.value; } }),
+      pictures, h('button.button.primary.big', { disabled: !d.open || d.sending > 0, 'data-keep': 'send' }, change ? 'Send again' : 'Send'), d.others > 0 && h('small', {}, `${d.others} sent so far`));
+  });
+  function showReply(x) {
+    if (draft.seq !== x.seq) draft = { seq: x.seq, text: '', files: [], sending: 0, last: 0 };
+    const me = s.players.find((p) => p.id === s.you);
+    const mine = x.sent.filter((y) => y.contestant === (s.settings.teams ? me.team : me.id)).at(-1);
+    // A new answer starts empty once the last one didn't make it
+    if (mine?.share !== undefined && draft.last !== mine.n) Object.assign(draft, { text: '', files: [], last: mine.n });
+    const done = mine?.share > 0 ? 'You got points!' : x.stage === 'answer' ? 'Answers are in' : x.blocked?.includes(s.settings.teams ? me.team : me.id) ? 'You’re blocked on this one' : '';
+    reply.set({ seq: x.seq, kind: x.reply, open: x.stage === 'sending', done, mine: mine && { n: mine.n, share: mine.share }, files: [...draft.files], sending: draft.sending, others: x.sentBy.length });
+  }
+  const takesPictures = () => s?.clue?.reply === 'image' && s.clue.stage === 'sending' && !document.querySelector('dialog[open]');
+  addEventListener('paste', (event) => { if (takesPictures() && event.clipboardData.files.length) { event.preventDefault(); addPictures(event.clipboardData.files); } });
+  addEventListener('dragover', (event) => { if (s?.clue?.reply === 'image') event.preventDefault(); });
+  addEventListener('drop', (event) => { if (s?.clue?.reply !== 'image') return; event.preventDefault(); if (takesPictures()) addPictures(event.dataTransfer.files); });
 
   // The buzzer
 
@@ -64,7 +146,7 @@ export async function play(app, code) {
 
   /** `at` is when the finger went down, which is what counts, not when the message gets there. */
   function buzz(at) {
-    if (!s?.clue || !['question', 'open'].includes(s.clue.stage) || buzzer.dataset.look === 'off') return;
+    if (!s?.clue || s.clue.reply || !['question', 'open'].includes(s.clue.stage) || buzzer.dataset.look === 'off') return;
     const moment = live.now(at);
     if (moment < early || moment < s.clue.showAt) return;
     if (s.clue.stage === 'open' && moment >= s.clue.openAt) {
@@ -87,6 +169,8 @@ export async function play(app, code) {
     const me = s.players.find((p) => p.id === s.you);
     const mine = s.settings.teams ? me.team : me.id;
     const now = live.now();
+    if (x.kind) return look('off', 'Buzzer', 'Nothing to buzz for yet');
+    if (x.blocked?.includes(mine)) return look('off', 'Blocked', 'You can’t buzz on this one');
     if (x.stage === 'loading') return look('off', 'Get ready', 'The question is coming');
     if (x.stage === 'answer') return look('off', x.result?.right && x.result.contestant === mine ? 'Nice!' : 'Answer', x.result?.right ? `${nameOf(s, x.result.contestant)} got it` : 'Nobody got it');
     if (x.stage === 'buzzed') return x.buzz.player === s.you ? look('won', 'Your turn!', 'Say your answer') : look('off', playerName(s, x.buzz.player), x.buzz.contestant === mine ? 'Your teammate is answering' : 'is answering');
@@ -111,13 +195,15 @@ export async function play(app, code) {
   const scores = makeScores();
   const results = makeResults();
   const stage = h('div.stage');
-  const side = h('aside.side.player-side', {}, buzzer, scores.el);
+  const side = h('aside.side.player-side', {}, buzzer, final.el, reply.el, sent.el, hand.el, sheets.el, scores.el);
   const table = h('main.table', {}, stage, side);
   let laid;
+  const news = makeNews();
 
   function render() {
+    news(s);
     top.set({ title: s.title, name: playerName(s, s.you) });
-    if (s.phase === 'lobby') lobby.set({ players: s.players, teams: s.teams, you: s.you });
+    if (s.phase === 'lobby') lobby.set({ players: s.players, teams: s.teams, you: s.you, choices: choices(), hand: s.hand });
     else {
       const list = scoreData(s, s.you);
       scores.set(list);
@@ -126,6 +212,19 @@ export async function play(app, code) {
       const now = s.phase === 'over' ? results.el : s.phase === 'clue' ? clue.el : board.el;
       if (stage.firstChild !== now) stage.replaceChildren(now);
       clue.update(s);
+      const x = s.clue;
+      const inFinal = x?.kind === 'final' && s.final;
+      const mine = inFinal && s.final.sheets[s.settings.teams ? s.players.find((p) => p.id === s.you).team : s.you];
+      final.el.hidden = !mine || x.stage === 'loading';
+      if (mine) final.set(x.stage === 'wager' ? { stage: 'wager', most: s.final.most, wager: mine.wager } : { seq: x.seq, locked: x.stage !== 'writing', ...(x.stage === 'writing' ? { answer: s.settings.teams ? undefined : '' } : { answer: mine.answer }) });
+      const sends = Boolean(x?.reply);
+      reply.el.hidden = !sends || x.stage === 'loading';
+      sent.el.hidden = !sends;
+      if (sends) { showReply(x); sent.set(sentRows(s, true)); }
+      buzzer.hidden = Boolean(inFinal) || sends;
+      hand.el.hidden = Boolean(inFinal);
+      hand.set({ hand: s.hand, cards: s.cards, choices: choices(), clueUp: Boolean(x) && !x.kind && x.stage !== 'answer' });
+      sheets.set(sheetRows(s, false));
       side.hidden = s.phase === 'over';
       table.classList.toggle('wide', side.hidden);
       buzzerState();

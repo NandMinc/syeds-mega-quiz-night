@@ -29,10 +29,10 @@ export const restyle = (paras, a, b, change) => paras.map((para, p) => {
 
 /** Puts text in place of what's between two places. Returns { paras, at }, with `at` just after it. */
 export function splice(paras, a, b, text) {
-  const { list, runs } = paras[a.p];
+  const { runs, ...line } = paras[a.p];
   const format = without(cut(runs, 0, a.c).at(-1) ?? runs[0] ?? {});
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
-  const made = lines.map((t) => ({ list, runs: t ? [{ ...format, t }] : [] }));
+  const made = lines.map((t) => ({ ...line, runs: t ? [{ ...format, t }] : [] }));
   made[0].runs = join([...cut(runs, 0, a.c), ...made[0].runs]);
   const last = made.at(-1);
   const at = { p: a.p + made.length - 1, c: lengthOf(last) };
@@ -48,7 +48,7 @@ export function readWords(root, marks = []) {
   const paras = [];
   const at = marks.map(() => null);
   let line = null;
-  const open = (list) => { line = { list, runs: [], n: 0, broke: false }; paras.push(line); };
+  const open = (list, step = 0) => { line = { list, step, runs: [], n: 0, broke: false }; paras.push(line); };
   const mark = (node, offset, more = 0) => marks.forEach((m, i) => { if (m.node === node && m.offset === offset) at[i] = line ? { p: paras.length - 1, c: line.n + more } : { p: paras.length, c: 0 }; });
   function walk(node, format) {
     if (node.nodeType === 3) {
@@ -61,7 +61,7 @@ export function readWords(root, marks = []) {
     if (node.nodeType !== 1) return;
     if (node.nodeName === 'BR') { if (!line) open(false); else if (line.broke) open(line.list); line.broke = true; return; }
     const block = node !== root && node.nodeName === 'DIV';
-    if (block && (!line || line.n || line.broke)) open(node.dataset.list === '1');
+    if (block && (!line || line.n || line.broke)) open(node.dataset.list === '1', Number(node.dataset.step ?? 0));
     if (node.dataset.f) format = { ...format, ...JSON.parse(node.dataset.f) };
     [...node.childNodes].forEach((child, i) => { mark(node, i); walk(child, format); });
     mark(node, node.childNodes.length);
@@ -70,7 +70,7 @@ export function readWords(root, marks = []) {
   walk(root, {});
   if (!paras.length) open(false);
   const end = paras.at(-1);
-  return { paras: paras.map(({ list, runs }) => ({ list, runs: join(runs) })), at: at.map((x) => (x && x.p < paras.length ? x : { p: paras.length - 1, c: end.n })) };
+  return { paras: paras.map(({ list, step, runs }) => ({ list, ...(step ? { step } : {}), runs: join(runs) })), at: at.map((x) => (x && x.p < paras.length ? x : { p: paras.length - 1, c: end.n })) };
 }
 
 /** Selects the text between two places, in a box as drawWords (free.js) drew it. */

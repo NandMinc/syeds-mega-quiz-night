@@ -1,5 +1,5 @@
 // What the host and the players both see: the board, the clue being played, and the scores.
-import { h, region, score } from './dom.js';
+import { h, region, score, themeSwitch, toast } from './dom.js';
 import { alarm } from './live.js';
 import { getVolume, makeSlide, setVolume } from './slide.js';
 
@@ -32,10 +32,11 @@ export function makeClue(live) {
   const cover = h('div.cover');
   const holder = h('div.slide-holder');
   const ribbon = region('div.ribbon-place', (r) => r && h('div.ribbon', { class: r.kind }, h('strong', {}, r.text), r.more && h('span', {}, r.more)));
-  const head = region('div.clue-head', (d) => [h('span.clue-value', { class: `hue-${d.c}` }, String(d.value)), h('span.clue-category', {}, d.category || `Category ${d.c + 1}`), d.answer && h('span.clue-side', {}, 'Answer')]);
+  const head = region('div.clue-head', (d) => [d.value !== null && h('span.clue-value', { class: `hue-${d.c}` }, String(d.value)), h('span.clue-category', {}, d.category || `Category ${d.c + 1}`), d.answer && h('span.clue-side', {}, 'Answer')]);
   const el = h('div.clue', {}, head.el, h('div.slide-frame', {}, holder, cover), ribbon.el);
   const uncover = alarm(live);
   let shown = null;
+  const waiting = (clue, big, small) => { cover.replaceChildren(h('span.cover-value', { class: String(big).length > 7 ? 'long' : '' }, String(big)), h('span', {}, small)); cover.className = `cover hue-${clue.c ?? 1}`; cover.hidden = false; };
 
   function clear() { shown?.slide.destroy(); shown = null; }
   return {
@@ -43,7 +44,8 @@ export function makeClue(live) {
     update(s) {
       const { clue } = s;
       if (!clue) return clear();
-      head.set({ c: clue.c, value: clue.value, category: clue.category, answer: clue.side === 'answer' });
+      head.set({ c: clue.c ?? 1, value: clue.value, category: clue.category, answer: clue.side === 'answer' });
+      if (clue.stage === 'wager') { clear(); ribbon.set(null); return waiting(clue, clue.category, 'Make your wager'); }
       const id = `${clue.seq} ${clue.side} ${clue.n ?? 0}`;
       if (shown?.id !== id) {
         clear();
@@ -51,9 +53,7 @@ export function makeClue(live) {
         shown = { id, slide };
         holder.replaceChildren(slide.el);
         if (clue.stage === 'loading') {
-          cover.replaceChildren(h('span.cover-value', {}, String(clue.value)), h('span', {}, 'Getting ready…'));
-          cover.className = `cover hue-${clue.c}`;
-          cover.hidden = false;
+          waiting(clue, clue.value ?? clue.category, 'Getting ready…');
           shown.images = clue.preload.map((file) => { const img = new Image(); img.src = `/media/${file}`; return img; });
           Promise.all([slide.ready, ...shown.images.map((img) => img.decode().catch(() => {}))]).then(() => live.send({ t: 'ready', seq: clue.seq }));
         }
@@ -70,8 +70,8 @@ export function makeClue(live) {
       } else if (clue.result) {
         const { right, points, contestant } = clue.result;
         const over = clue.stage === 'answer' && !right;
-        ribbon.set(over ? null : { kind: right ? 'right' : 'wrong', text: `${nameOf(s, contestant)} ${right ? 'got it' : 'missed'}`, more: points ? `${points > 0 ? '+' : '−'}${Math.abs(points)}` : '' });
-      } else ribbon.set(null);
+        ribbon.set(over ? null : { kind: right ? 'right' : 'wrong', text: `${[contestant, ...(clue.result.along ?? [])].map((id) => nameOf(s, id)).join(' & ')} ${right ? 'got it' : 'missed'}`, more: points ? `${points > 0 ? '+' : '−'}${Math.abs(points)}` : '' });
+      } else ribbon.set(clue.stage === 'locked' ? { kind: '', text: 'Time’s up', more: '' } : null);
     },
   };
 }
@@ -81,15 +81,46 @@ export function makeScores({ onscore = null, onturn = null } = {}) {
   return region('ul.scores', ({ list, turn, buzz, out, mine, teams }) => list.map((x) => h('li.score', { class: [`hue-${x.color}`, x.online ? '' : 'away', buzz === x.id ? 'buzzing' : '', out.includes(x.id) ? 'out' : '', mine === x.id ? 'mine' : ''].join(' ') },
     h('div.score-who', {},
       h('span.score-name', {}, x.name),
-      h('span.score-note', {}, [turn === x.id && 'Picks next', out.includes(x.id) && 'Had a go', !x.online && 'Away', teams && x.members.map((m) => m.name).join(', ')].filter(Boolean).join(' · '))),
+      h('span.score-note', {}, [x.badges, turn === x.id && 'Picks next', out.includes(x.id) && 'Can’t buzz', !x.online && 'Away', teams && x.members.map((m) => m.name).join(', ')].filter(Boolean).join(' · '))),
     onscore ? h('button.score-points', { title: 'Change score', 'aria-label': `Change ${x.name}’s score, now ${x.score}`, onclick: () => onscore(x) }, score(x.score)) : h('span.score-points', {}, score(x.score)),
     onturn && turn !== x.id && h('button.score-turn', { title: `${x.name} picks next`, 'aria-label': `${x.name} picks next`, onclick: () => onturn(x) }, 'Next pick'))));
 }
 export function scoreData(s, you = null) {
   const me = s.players.find((p) => p.id === you);
   return {
-    list: contestants(s).map((x) => ({ id: x.id, name: x.name, color: x.color, online: x.online, score: s.scores[x.id] ?? 0, members: x.members?.map((m) => ({ name: m.name })) })).sort((a, b) => b.score - a.score),
-    turn: s.turn, buzz: s.clue?.buzz?.contestant ?? null, out: s.clue?.out ?? [], mine: me ? (s.settings.teams ? me.team : me.id) : null, teams: s.settings.teams,
+    list: contestants(s).map((x) => ({ id: x.id, name: x.name, color: x.color, online: x.online, score: s.scores[x.id] ?? 0, badges: (x.badges ?? []).join(', '), members: x.members?.map((m) => ({ name: m.name })) })).sort((a, b) => b.score - a.score),
+    turn: s.turn, buzz: s.clue?.buzz?.contestant ?? null, out: [...(s.clue?.out ?? []), ...(s.clue?.blocked ?? [])], mine: me ? (s.settings.teams ? me.team : me.id) : null, teams: s.settings.teams,
+  };
+}
+
+const SHARES = { 1: 'Right', 0.5: 'Half right', 0: 'Nothing lost', '-0.5': 'Half wrong', '-1': 'Wrong' };
+/** The final round's answers, as the host marks them. `onmark(id, share)` gives the host the buttons. */
+export const makeSheets = (onmark = null) => region('ul.sheets', ({ rows }) => rows.map((x) => h('li.sheet', { class: `hue-${x.color}` },
+  h('div', {}, h('strong', {}, x.name), h('p', {}, x.answer || 'No answer'), h('small', {}, x.wager === null ? 'No wager' : `Wagered ${score(x.wager)}`, x.share !== undefined && `. ${SHARES[x.share]}: ${x.points > 0 ? '+' : ''}${score(x.points)}`)),
+  onmark && h('div.row', {}, [[1, 'Right'], [0.5, 'Half'], [0, 'Nothing'], [-0.5, 'Lose half'], [-1, 'Wrong']].map(([share, name]) => h('button.button.dark', { 'aria-pressed': String(x.share === share), onclick: () => onmark(x.id, share) }, name))))));
+export const sheetRows = (s, all) => ({ rows: s.final ? contestants(s).filter((x) => s.final.sheets[x.id] && (all || s.final.sheets[x.id].share !== undefined)).map((x) => ({ id: x.id, name: x.name, color: x.color, ...s.final.sheets[x.id] })) : [] });
+/** A picture, as big as the screen allows, on this screen only. */
+export function showPicture(file, name) {
+  const dialog = h('dialog.picture-big', { onclose: () => dialog.remove(), onclick: () => dialog.close() }, h('img', { src: `/media/${file}`, alt: `Sent by ${name}` }), h('button.button', {}, 'Close'));
+  document.body.append(dialog);
+  dialog.showModal();
+}
+const after = (ms) => { const s = ms / 1000; return s < 60 ? `${s.toFixed(1)} s` : `${Math.floor(s / 60)} min ${Math.floor(s % 60)} s`; };
+/** What everyone sent in, first in first. `onmark(n, share)` gives the host the buttons. */
+export const makeSent = (onmark = null) => region('ol.sheets.sent', ({ rows, value }) => rows.map((x) => h('li.sheet', { class: `hue-${x.color}` },
+  h('div', {}, h('div.sent-head', {}, h('strong', {}, x.name), h('small', {}, after(x.ms))), x.text && h('p', {}, x.text),
+    x.files.length > 0 && h('div.sent-pictures', {}, x.files.map((file) => h('button', { 'aria-label': `See ${x.name}’s picture bigger`, onclick: () => showPicture(file, x.name) }, h('img', { src: `/media/${file}`, alt: '' })))),
+    !onmark && x.share !== undefined && h('small', {}, x.points ? `${x.points > 0 ? '+' : '−'}${score(Math.abs(x.points))}` : 'No points')),
+  onmark && h('div.sent-marks', {}, [[1, 'Full'], [0.5, 'Half'], [0, 'None'], [-1, 'Wrong']].map(([share, name]) => h('button.button.dark', { 'aria-pressed': String(x.share === share), 'data-keep': `${x.n} ${share}`, onclick: () => onmark(x.n, share) }, h('span', {}, name), h('small', {}, `${share > 0 ? '+' : share < 0 ? '−' : ''}${score(Math.round(value * Math.abs(share)))}`)))))));
+/** `mine`: leave out a player's own answer while they can still change it, as they have it in front of them. */
+export const sentRows = (s, mine = false) => ({ value: s.clue?.value, rows: (s.clue?.sent ?? []).filter((x) => !mine || x.share !== undefined || s.clue.stage === 'answer').map((x) => { const who = contestants(s).find((y) => y.id === x.contestant); return { ...x, name: `${who?.name ?? 'Someone'}${s.settings.teams ? ` (${playerName(s, x.player)})` : ''}`, color: who?.color ?? 0 }; }) });
+/** Shows what just happened (dice, gimmicks), but not what happened before the page opened. */
+export function makeNews() {
+  let seen = null;
+  return (s) => {
+    const n = s.news?.n ?? 0;
+    if (seen !== null && n > seen) toast(s.news.text, s.news.kind);
+    seen = n;
   };
 }
 
@@ -104,7 +135,7 @@ export const makeResults = () => region('div.results', ({ list }) => {
 });
 
 export function volumeControl() {
-  return h('label.volume', {}, h('span', {}, 'Volume'), h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: getVolume(), oninput() { setVolume(Number(this.value)); } }));
+  return h('div.row', {}, themeSwitch(), h('label.volume', {}, h('span', {}, 'Volume'), h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: getVolume(), oninput() { setVolume(Number(this.value)); } })));
 }
 export const connection = () => {
   const el = h('div.connection', { hidden: true, role: 'status' }, 'Connection lost. Getting you back in…');

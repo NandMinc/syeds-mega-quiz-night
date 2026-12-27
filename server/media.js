@@ -32,18 +32,24 @@ const kindOf = (extension) => TYPES[extension].split('/')[0];
 export function makeMedia(dir, store, quota) {
   const parts = join(dir, 'unfinished');
   mkdirSync(parts, { recursive: true });
-  const busy = new Set(); // one upload at a time per person, so the quota can't be raced
+  const busy = new Set(); // one upload at a time per person
+  const coming = new Map(); // person → bytes on their way, as players' pictures count for their host, and the quota can't be raced
 
   return {
-    async save(user, request) {
-      if (busy.has(user)) throw problem('Wait for your other upload to finish.', 429);
-      busy.add(user);
+    /** `who` sends it, if that isn't its owner. `most` is the largest it may be, and `only` the kind it has to be. */
+    async save(user, request, { who = user, most = MAX_FILE, only = null } = {}) {
+      if (busy.has(who)) throw problem('Wait for your other upload to finish.', 429);
+      busy.add(who);
+      const onTheWay = coming.get(user) ?? 0;
+      let reserved = 0;
       const part = join(parts, randomBytes(12).toString('hex'));
       let out;
       try {
-        const room = Math.min(MAX_FILE, quota - store.mediaBytes(user));
-        const tooBig = () => problem(room < MAX_FILE ? 'Your upload space is full. Delete boards you no longer need.' : `That file is too big. The most is ${MAX_FILE / 1e6} MB.`, 413);
-        if (Number(request.headers['content-length']) > room) throw tooBig();
+        const room = Math.min(most, quota - store.mediaBytes(user) - onTheWay);
+        const tooBig = () => problem(room < most ? (who === user ? 'Your upload space is full. Delete boards you no longer need.' : 'The host’s upload space is full.') : `That file is too big. The most is ${most / 1e6} MB.`, 413);
+        if (Number(request.headers['content-length']) > room || room <= 0) throw tooBig();
+        reserved = Number(request.headers['content-length']) || room;
+        coming.set(user, onTheWay + reserved);
         let [size, extension] = [0, null];
         let start = Buffer.alloc(0);
         out = createWriteStream(part);
@@ -57,6 +63,7 @@ export function makeMedia(dir, store, quota) {
             if (start.length >= 64) {
               extension = sniff(start);
               if (!extension) throw problem('That kind of file doesn’t work here. Use PNG, JPG, GIF, WebP, MP3, WAV, OGG, M4A, MP4 or WebM.', 415);
+              if (only && kindOf(extension) !== only) throw problem('Only pictures can be sent in.', 415);
             }
           }
           if (!out.write(chunk)) await Promise.race([new Promise((done) => { out.once('drain', done); }), failed]);
@@ -68,7 +75,8 @@ export function makeMedia(dir, store, quota) {
         store.addMedia(user, file, size);
         return { kind: kindOf(extension), file };
       } finally {
-        busy.delete(user);
+        busy.delete(who);
+        if (reserved) { const left = coming.get(user) - reserved; if (left > 0) coming.set(user, left); else coming.delete(user); }
         if (out && !out.closed) await new Promise((done) => { out.once('close', done); out.destroy(); });
         await rm(part, { force: true });
       }

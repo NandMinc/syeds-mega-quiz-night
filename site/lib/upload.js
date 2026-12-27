@@ -1,6 +1,37 @@
 // Sending a picture, sound or video to the server.
+import { readYouTube } from '/shared/board.js';
+import { api } from './dom.js';
+
 export const ACCEPT = { image: 'image/png,image/jpeg,image/gif,image/webp,image/avif', audio: 'audio/*,.mp3,.wav,.ogg,.m4a,.flac', video: 'video/mp4,video/webm' };
 const MAX_MB = 50;
+
+/** Media from a YouTube link, or from a link to a file, which the server fetches and keeps. */
+export async function fromLink(text) {
+  const found = readYouTube(text);
+  if (found) return { kind: 'youtube', ...found, end: 0 };
+  const { kind, file } = await api('/api/media/link', { method: 'POST', body: { url: text.trim() } });
+  return { kind, file };
+}
+
+/**
+ * A picture a player sends in, for a question that asks for one. It's redrawn smaller first, which is quicker and leaves out what a
+ * photo says about where it was taken. Resolves to the file's name.
+ */
+export async function sendPicture(code, key, blob) {
+  const bitmap = await createImageBitmap(blob).catch(() => { throw new Error('Your browser can’t open that picture. Try a screenshot, PNG or JPG.'); });
+  const scale = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height));
+  const canvas = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(bitmap.width * scale)), height: Math.max(1, Math.round(bitmap.height * scale)) });
+  const pen = canvas.getContext('2d');
+  pen.fillStyle = '#fff'; // a JPG can't be see-through
+  pen.fillRect(0, 0, canvas.width, canvas.height);
+  pen.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const body = await new Promise((done) => { canvas.toBlob(done, 'image/jpeg', 0.86); });
+  const response = await fetch(`/api/games/${code}/picture`, { method: 'POST', headers: { 'X-Player': key }, body });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error ?? 'The picture didn’t get through.');
+  return result.file;
+}
 
 /** Resolves to { kind, file }, or to null when stopped through `signal`. `progress` gets a percentage. */
 export function upload(file, { progress = () => {}, signal } = {}) {

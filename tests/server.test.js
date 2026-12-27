@@ -65,6 +65,93 @@ async function page(code, { role = 'player', name, lag = 0, as = '', origin = si
 const now = () => performance.timeOrigin + performance.now();
 const newGame = async () => (await call('/api/games', { method: 'POST', body: { board: await makeBoard() } })).code;
 
+describe('links the server fetches', () => {
+  it('needs a board maker, and never leads into the home network', async () => {
+    const link = (url, as) => call('/api/media/link', { method: 'POST', body: { url }, as });
+    assert.equal((await link('https://example.com/a.mp3', '')).status, 401);
+    assert.equal((await call(`/api/google-slides/${'a'.repeat(44)}`, { as: '' })).status, 401);
+    for (const url of ['https://10.0.0.188/', 'https://127.0.0.1/', 'http://example.com/', 'nothing', undefined]) assert.equal((await link(url)).status, 400, url);
+    assert.equal((await call('/api/google-slides/..%2f..%2fetc')).status, 404);
+  });
+});
+describe('a whole game', () => {
+  it('runs from the rules, over two boards, to a final question', async () => {
+    const id = await makeBoard();
+    const { board, version } = await call(`/api/boards/${id}`);
+    const words = (text) => ({ layout: 'text', text, media: null });
+    Object.assign(board, { intro: [words('The rules')], rounds: [board.rounds[0], structuredClone(board.rounds[0])], final: { name: '', cap: 300, question: words('The last one'), answer: words('Done') },
+      cards: [{ id: 'gift', name: 'Gift', text: '', kind: 'item', deal: 'all', uses: 1, does: [{ type: 'points', n: 70 }] }] });
+    await call(`/api/boards/${id}`, { method: 'PUT', body: { board, version } });
+    const listed = (await call('/api/boards')).boards.find((b) => b.id === id);
+    assert.deepEqual([listed.boards, listed.questions, listed.written, listed.final], [2, 50, 50, true]);
+    const { code } = await call('/api/games', { method: 'POST', body: { board: id } });
+    const host = await page(code, { role: 'host', as: cookie });
+    const ann = await page(code, { name: 'Ann' });
+    const bob = await page(code, { name: 'Bob' });
+    host.send('start');
+    await ann.until((s) => s.clue?.stage === 'info', 'the rules');
+    host.send('close');
+    await ann.until((s) => s.phase === 'board');
+    ann.send('card', { card: 'gift' });
+    await bob.until((s) => s.news?.text === 'Ann uses Gift', 'the news');
+    host.send('round', { n: 1 });
+    await bob.until((s) => s.round === 1);
+    bob.send('mark', { id: bob.state.you, share: 1 }); // a player isn't the host
+    host.send('final');
+    await ann.until((s) => s.clue?.stage === 'wager');
+    ann.send('wager', { n: 300 });
+    await host.until((s) => s.final?.wagered.length === 1);
+    assert.equal(bob.state.final.sheets[ann.state.you], undefined);
+    host.send('finalQuestion');
+    await ann.until((s) => s.clue?.stage === 'writing');
+    ann.send('write', { text: 'mine' });
+    await host.until((s) => s.final.sheets[ann.state.you].answer === 'mine');
+    host.send('lockFinal', { locked: true });
+    host.send('mark', { id: ann.state.you, share: 1 });
+    await bob.until((s) => s.scores[ann.state.you] === 370, 'the score');
+    for (const p of [host, ann, bob]) p.ws.close();
+  });
+});
+describe('pictures from players', () => {
+  it('only come in for a question that asks for one, from someone in the game, and are really pictures', async () => {
+    const id = await makeBoard();
+    const { board, version } = await call(`/api/boards/${id}`);
+    board.rounds[0].categories[0].clues[0].reply = 'image';
+    await call(`/api/boards/${id}`, { method: 'PUT', body: { board, version } });
+    const { code } = await call('/api/games', { method: 'POST', body: { board: id } });
+    const host = await page(code, { role: 'host', as: cookie });
+    const ann = await page(code, { name: 'Ann' });
+    const bob = await page(code, { name: 'Bob' });
+    const keyOf = (name) => `key-of-${name}-`.padEnd(30, 'x');
+    const picture = async (key, body = PNG) => { const r = await fetch(`${site}/api/games/${code}/picture`, { method: 'POST', headers: { origin: site, ...(key && { 'x-player': key }) }, body }); return { status: r.status, ...(await r.json()) }; };
+    assert.equal((await picture(keyOf('Ann'))).status, 409); // no question yet
+    host.send('start');
+    await host.until((s) => s.phase === 'board');
+    host.send('pick', { c: 0, r: 0 });
+    await host.until((s) => s.clue?.stage === 'question');
+    host.send('open');
+    await ann.until((s) => s.clue?.stage === 'sending');
+    assert.equal((await picture(null)).status, 403);
+    assert.equal((await picture('someone-else-entirely-1234567'.padEnd(30, 'x'))).status, 403);
+    assert.equal((await picture(keyOf('Ann'), Buffer.concat([Buffer.from('ID3'), Buffer.alloc(200)]))).status, 415);
+    assert.equal((await picture(keyOf('Ann'), Buffer.from('<svg onload="alert(1)">'.repeat(9)))).status, 415);
+    assert.equal((await picture(keyOf('Ann'), Buffer.alloc(6000, 1))).status, 413); // the host's space
+    const [mine, theirs] = await Promise.all([picture(keyOf('Ann')), picture(keyOf('Bob'))]); // at the same time
+    assert.deepEqual([mine.status, theirs.status], [201, 201]);
+    bob.send('send', { text: 'stolen', files: [mine.file] });
+    await sleep(100);
+    assert.match(bob.heard.at(-1).message, /again/);
+    ann.send('send', { text: 'here', files: [mine.file] });
+    const { clue } = await host.until((s) => s.clue.sent.length === 1, 'the answer');
+    assert.deepEqual([clue.sent[0].text, clue.sent[0].files], ['here', [mine.file]]);
+    await bob.until((s) => s.clue.sentBy.length === 1);
+    assert.equal(JSON.stringify(bob.state).includes(mine.file), false);
+    host.send('markSent', { n: clue.sent[0].n, share: 0.5 });
+    await bob.until((s) => s.clue.sent[0]?.files[0] === mine.file, 'the marked answer');
+    assert.equal((await picture(keyOf('Ann'))).status, 409); // done with this one
+    for (const p of [host, ann, bob]) p.ws.close();
+  });
+});
 describe('buzzing', () => {
   it('goes to whoever pressed first, not whoever’s press arrived first', async () => {
     const code = await newGame();

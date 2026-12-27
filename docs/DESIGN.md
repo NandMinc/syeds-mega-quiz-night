@@ -27,7 +27,49 @@ Friends make Jeopardy-style boards and play them together from different places,
   while someone answers. Buzzers don't depend on the slides: the host opens them at any moment.
 - All sound and video on an advanced slide shares one clock. Something that comes in at a later click starts at `media.from[step]` on it.
 
+## A game from start to end
+- `board.intro` (rules slides), then `board.rounds` in order, then `board.final`. Only the first board is needed. Points are what they
+  say: a second board starts out with double points in the editor, and nothing is multiplied in the game.
+- Rules slides and the final question use the same machinery as a question: `game.clue` with `kind` `'intro'` or `'final'`.
+- The final goes `wager`, `loading`, `writing`, `locked`, `answer`. `game.final` has wagers, answers and marks. `view()` shows each
+  only to its owner (or team) and the host until it's marked. Marking again replaces the earlier mark.
+
+## Clicks on a slide
+- A thing has `step` (comes in), `until` (goes) and, for clips, `play` (starts). A line of text can have its own `step`.
+  `stepsOf` and `atStep` in `shared/free.js` work out what's seen when.
+- Players get lines still to come as filler of the same length, so the layout doesn't jump and nothing is given away.
+
+## Sending in an answer
+- `clue.reply` (`'text'` or `'image'`) makes a question one where everyone sends something in instead of buzzing. The host can also
+  switch it during the game, until someone has answered. The stage is then `sending` where it would be `open`.
+- `clue.sent` keeps them in order of arrival. `view()` shows each only to its sender (or team) and the host until it's marked or the
+  answer is out. Sending again replaces an unmarked one, with the new time. After a mark without points they can try again.
+- Players have no account: `POST /api/games/CODE/picture` goes by the player's key, only while their picture is asked for. It takes
+  pictures up to 5 MB, 12 per question and 60 MB per game, and they count for the host's space. They go a day after the game.
+- Pages redraw a picture before sending it, so a photo's hidden details (such as where it was taken) stay behind.
+- A question without an answer slide stays up when the host shows the answer.
+
+## Gimmicks
+- They change every game, so a card is mostly words, plus effects from a short list (`shared/cards.js`). A card without effects only
+  tells everyone it was used; the host does the rest with points by hand, `call`, dice and handing out cards.
+- `game.hands` is who holds what. `clue.boosts` and `clue.blocked` are what's in force on this question.
+
+## Importing slides
+- All in the browser (`site/lib/pptx.js`); the server only stores the media, and passes a Google Slides file through.
+- `deck.js`: a slide with 5 or more links to others is a board. A question runs from the slide its square links to, up to the first
+  that links back; the last of those is the answer. A square on its own in the last row is the final. Without a board, slides are
+  taken in turn. The report at the end says what was guessed, left out or didn't come along.
+- Not taken over: charts, diagrams, movement, transitions, freely drawn shapes (they become rectangles). Fonts become the nearest of ours.
+
+## Links
+- YouTube plays in its own frame. In a sound's place it has `sound: true` and its picture is covered.
+- Any other link is fetched once by the server and kept as an upload. It only connects to public addresses, checked when connecting
+  and at every redirect (`server/link.js`).
+
 ## Decisions
+- 2026-12-27: Gimmicks are free text plus a few effects, not a rule language. Why: they're different every game, and the host is a person.
+- 2026-12-27: Importing happens in the browser. Why: slide files are big and untrusted, and the server shouldn't unpack them.
+- 2026-12-27: Slides look the same in light and dark. Why: their colours were chosen by whoever made them.
 - 2026-12-27: The simple editor stays the default, with the advanced one behind a button. Why: most questions are a line of text, and a full slide editor would be in the way.
 - 2026-12-27: Board makers sign in with Google, from a list. Players need only a code. Why: uploads and private answers need an owner; friends shouldn't need an account to play.
 - 2026-12-27: WebSockets and plain JS, one package. Why: low delay, and nothing to build or keep up to date.
@@ -39,8 +81,7 @@ Friends make Jeopardy-style boards and play them together from different places,
 - 2026-12-27: Someone removed is remembered, and at most 100 people can join. Why: the link alone mustn't undo a removal, or fill the disk if it gets around.
 
 ## Room for special events
-- `board.rounds` is a list and each round has a `type`. Only one `grid` round is allowed for now (`cleanBoard`). A final round is a
-  new type there, with its own phase in `game.js` next to `board` and `clue`, and its own editor part.
+- `board.rounds` is a list and each round has a `type`. `grid` is the only one so far.
 - A Daily Double is a mark on a clue plus a step between `pick` and `show`.
 
 ## Limits
