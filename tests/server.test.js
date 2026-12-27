@@ -1,0 +1,228 @@
+// The real server, over real connections.
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { WebSocket } from 'ws';
+import { createApp } from '../server/app.js';
+import { readConfig } from '../server/config.js';
+import { makeMedia, sniff } from '../server/media.js';
+import { makeRooms } from '../server/rooms.js';
+import { Store } from '../server/store.js';
+
+const PNG = Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), Buffer.alloc(200, 7)]);
+let dir; let store; let media; let rooms; let server; let site; let config; let cookie; let other;
+const listen = async (port = 0) => { server = createApp({ config, store, media, rooms }); server.listen(port, '127.0.0.1'); await once(server, 'listening'); };
+
+before(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'quiz-'));
+  store = new Store(join(dir, 'quiz.db'));
+  config = { origin: '', secure: false, google: null, allowedEmails: new Set(['a@x.com', 'b@x.com']), devLogin: false, quota: 5000 };
+  media = makeMedia(join(dir, 'media'), store, config.quota);
+  rooms = makeRooms({ store });
+  // The address goes into the server's headers, so a free port has to be found first
+  await listen();
+  const { port } = server.address();
+  await new Promise((done) => { server.close(done); });
+  config.origin = `http://127.0.0.1:${port}`;
+  await listen(port);
+  site = config.origin;
+  cookie = `session=${store.signIn('1', 'a@x.com')}`;
+  other = `session=${store.signIn('2', 'b@x.com')}`;
+});
+after(() => { rooms.stop(); server.close(); server.closeAllConnections(); store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+
+const call = async (path, { method = 'GET', body, as = cookie, origin = site } = {}) => {
+  const r = await fetch(site + path, { method, headers: { cookie: as, ...(method === 'GET' ? {} : { origin }) }, body: body instanceof Buffer ? body : body && JSON.stringify(body) });
+  return { status: r.status, ...(await r.json().catch(() => ({}))) };
+};
+async function makeBoard() {
+  const { id } = await call('/api/boards', { method: 'POST', body: {} });
+  const { board, version } = await call(`/api/boards/${id}`);
+  for (const c of board.rounds[0].categories) for (const x of c.clues) { x.question.text = 'Question?'; x.answer.text = 'Hidden!'; }
+  assert.equal((await call(`/api/boards/${id}`, { method: 'PUT', body: { board, version } })).status, 200);
+  return id;
+}
+/** A page, with `lag` ms each way. Knows the server's clock exactly, as they share a computer. */
+async function page(code, { role = 'player', name, lag = 0, as = '', origin = site } = {}) {
+  const ws = new WebSocket(`${site.replace('http', 'ws')}/live?code=${code}&role=${role}`, { headers: { cookie: as, origin } });
+  const me = { ws, state: null, heard: [], send: (t, more = {}) => setTimeout(() => ws.send(JSON.stringify({ t, ...more })), lag) };
+  ws.on('message', (data) => setTimeout(() => {
+    const m = JSON.parse(data);
+    if (m.t === 'ping') return me.send('pong', { n: m.n });
+    if (m.t === 'state') me.state = m.state; else me.heard.push(m);
+    if (m.t === 'state' && m.state.clue?.stage === 'loading') me.send('ready', { seq: m.state.clue.seq });
+  }, lag));
+  me.until = async (test, what = test) => { for (let i = 0; i < 300; i++) { if (me.state && test(me.state)) return me.state; await sleep(10); } assert.fail(`${name ?? role} never saw: ${what}`); };
+  await once(ws, 'open');
+  if (name) { me.send('join', { key: `key-of-${name}-`.padEnd(30, 'x'), name }); await me.until((s) => s.you); }
+  if (role === 'host') await me.until((s) => s);
+  return me;
+}
+const now = () => performance.timeOrigin + performance.now();
+const newGame = async () => (await call('/api/games', { method: 'POST', body: { board: await makeBoard() } })).code;
+
+describe('buzzing', () => {
+  it('goes to whoever pressed first, not whoever’s press arrived first', async () => {
+    const code = await newGame();
+    const host = await page(code, { role: 'host', as: cookie });
+    const near = await page(code, { name: 'Near' });
+    const far = await page(code, { name: 'Far', lag: 90 });
+    host.send('start');
+    await sleep(300); // both delays have been measured
+    host.send('pick', { c: 0, r: 0 });
+    await host.until((s) => s.clue?.stage === 'question');
+    host.send('open');
+    const { clue } = await far.until((s) => s.clue?.stage === 'open');
+    await sleep(Math.max(0, clue.openAt - now()) + 20);
+    far.send('buzz', { at: now() });
+    await sleep(40);
+    near.send('buzz', { at: now() }); // 40 ms later, but it gets there 50 ms sooner
+    const s = await host.until((x) => x.clue?.stage === 'buzzed');
+    assert.equal(s.players.find((p) => p.id === s.clue.buzz.player).name, 'Far');
+    assert.equal(s.clue.order.length, 2);
+    for (const p of [host, near, far]) p.ws.close();
+  });
+  it('doesn’t believe impossible times, and locks out those who press too soon', async () => {
+    const code = await newGame();
+    const host = await page(code, { role: 'host', as: cookie });
+    const [honest, cheat] = [await page(code, { name: 'Honest' }), await page(code, { name: 'Cheat' })];
+    host.send('start');
+    await sleep(100);
+    host.send('pick', { c: 0, r: 0 });
+    await honest.until((s) => s.clue?.showAt && s.clue.showAt < now(), 'the clue');
+    cheat.send('buzz', { at: now() });
+    await sleep(30);
+    assert.equal(cheat.heard.at(-1).t, 'early');
+    host.send('open');
+    const { clue } = await honest.until((s) => s.clue?.stage === 'open');
+    await sleep(Math.max(0, clue.openAt - now()) + 400);
+    honest.send('buzz', { at: now() }); // both together: with timers this coarse, a pause could outlast the wait for late presses
+    cheat.send('buzz', { at: clue.openAt + 1 }); // "I pressed 400 ms ago"
+    const s = await host.until((x) => x.clue?.stage === 'buzzed');
+    const { ms } = s.clue.order.find((o) => s.players.find((p) => p.id === o.player).name === 'Cheat') ?? {};
+    assert.ok(ms > 300, `the claimed time was cut to what's possible: ${ms}`);
+    for (const p of [host, honest, cheat]) p.ws.close();
+  });
+});
+
+describe('a game', () => {
+  it('shows a clue to everyone at the same set moment, and hides answers', async () => {
+    const code = await newGame();
+    const host = await page(code, { role: 'host', as: cookie });
+    const players = [await page(code, { name: 'A' }), await page(code, { name: 'B', lag: 50 })];
+    host.send('start');
+    host.send('pick', { c: 1, r: 1 });
+    const seen = await Promise.all(players.map((p) => p.until((s) => s.clue?.stage === 'question')));
+    assert.equal(seen[0].clue.showAt, seen[1].clue.showAt);
+    assert.ok(seen.every((s) => !JSON.stringify(s).includes('Hidden!')));
+    players[0].send('reveal'); // only the host can
+    await sleep(60);
+    assert.equal(host.state.clue.stage, 'question');
+    for (const p of [host, ...players]) p.ws.close();
+  });
+  it('keeps your seat when you reconnect, and survives a restart of the server', async () => {
+    const code = await newGame();
+    const host = await page(code, { role: 'host', as: cookie });
+    const a = await page(code, { name: 'Ann' });
+    host.send('start');
+    host.send('score', { id: a.state.you, score: 700 });
+    await a.until((s) => s.scores[s.you] === 700);
+    const { you } = a.state;
+    const closed = once(a.ws, 'close');
+    const { port } = server.address();
+    rooms.stop();
+    server.close(); server.closeAllConnections();
+    await closed;
+    rooms = makeRooms({ store });
+    await listen(port);
+    const again = await page(code, { name: 'Ann' });
+    assert.deepEqual([again.state.you, again.state.scores[you], again.state.phase], [you, 700, 'board']);
+    again.ws.close();
+  });
+  it('lets only its host host it, and only from this site', async () => {
+    const code = await newGame();
+    for (const as of ['', other]) {
+      const ws = new WebSocket(`${site.replace('http', 'ws')}/live?code=${code}&role=host`, { headers: { cookie: as, origin: site } });
+      const [data] = await once(ws, 'message');
+      assert.equal(JSON.parse(data).t, 'refused');
+    }
+    const ws = new WebSocket(`${site.replace('http', 'ws')}/live?code=${code}&role=host`, { headers: { cookie, origin: 'https://evil.example' } });
+    const [error] = await once(ws, 'error');
+    assert.match(error.message, /403/);
+    assert.equal((await call(`/api/games/${code}`, { method: 'DELETE', as: other })).status, 403);
+  });
+  it('shrugs off nonsense', async () => {
+    const code = await newGame();
+    const p = await page(code, { name: 'Odd' });
+    for (const text of ['nope', 'null', '[]', '{"t":"constructor"}', '{"t":"join","key":5}', '{"t":"buzz","at":"x"}']) p.ws.send(text);
+    p.send('rename', { name: 'Still here' });
+    await p.until((s) => s.players[0].name === 'Still here');
+    p.ws.close();
+  });
+});
+
+describe('boards', () => {
+  it('are private, and need signing in', async () => {
+    const id = await makeBoard();
+    assert.equal((await call(`/api/boards/${id}`, { as: other })).status, 404);
+    assert.equal((await call(`/api/boards/${id}`, { method: 'DELETE', as: other })).status, 404);
+    assert.equal((await call('/api/games', { method: 'POST', body: { board: id }, as: other })).status, 404);
+    assert.equal((await call('/api/boards', { as: '' })).status, 401);
+    assert.equal((await call('/api/boards', { method: 'POST', body: {}, origin: 'https://evil.example' })).status, 403);
+    config.allowedEmails.delete('b@x.com'); // off the list: out at once
+    assert.equal((await call('/api/boards', { as: other })).status, 401);
+    config.allowedEmails.add('b@x.com');
+  });
+  it('don’t overwrite changes from another tab', async () => {
+    const id = await makeBoard();
+    const { board, version } = await call(`/api/boards/${id}`);
+    assert.equal((await call(`/api/boards/${id}`, { method: 'PUT', body: { board, version } })).status, 200);
+    assert.equal((await call(`/api/boards/${id}`, { method: 'PUT', body: { board, version } })).status, 409);
+  });
+});
+
+describe('uploads', () => {
+  it('are saved, served in parts, and limited', async () => {
+    const saved = await call('/api/media', { method: 'POST', body: PNG });
+    assert.deepEqual([saved.status, saved.kind], [201, 'image']);
+    const url = `${site}/media/${saved.file}`;
+    const whole = await fetch(url);
+    assert.deepEqual([whole.status, whole.headers.get('content-type'), Buffer.from(await whole.arrayBuffer()).equals(PNG)], [200, 'image/png', true]);
+    const part = await fetch(url, { headers: { range: 'bytes=8-11' } });
+    assert.deepEqual([part.status, part.headers.get('content-range'), (await part.arrayBuffer()).byteLength], [206, `bytes 8-11/${PNG.length}`, 4]);
+    assert.equal((await fetch(url, { headers: { range: 'bytes=9999-' } })).status, 416);
+    assert.equal((await call('/api/media', { method: 'POST', body: Buffer.alloc(6000, 1) })).status, 413);
+    assert.equal((await call('/api/media', { method: 'POST', body: Buffer.from('<svg onload="alert(1)">'.repeat(9)) })).status, 415);
+    assert.equal((await call('/api/media', { method: 'POST', body: PNG, as: '' })).status, 401);
+    for (const path of ['/media/..%2fquiz.db', '/media/nope.png', '/server/app.js', '/..%2fserver%2fapp.js', '/shared/../package.json']) assert.equal((await fetch(site + path)).status, 404, path);
+  });
+  it('go away a day after nothing uses them', async () => {
+    const { file } = await call('/api/media', { method: 'POST', body: PNG });
+    const kept = await call('/api/media', { method: 'POST', body: PNG });
+    const id = await makeBoard();
+    const { board, version } = await call(`/api/boards/${id}`);
+    board.rounds[0].categories[0].clues[0].question = { layout: 'image', text: '', media: { kind: 'image', file: kept.file } };
+    await call(`/api/boards/${id}`, { method: 'PUT', body: { board, version } });
+    await media.tidy();
+    assert.equal((await fetch(`${site}/media/${file}`)).status, 200); // still new
+    await media.tidy(Date.now() + 25 * 3600_000);
+    assert.deepEqual([(await fetch(`${site}/media/${file}`)).status, (await fetch(`${site}/media/${kept.file}`)).status], [404, 200]);
+  });
+  it('are known by their contents', () => {
+    const head = (text) => Buffer.concat([Buffer.from(text, 'latin1'), Buffer.alloc(60)]);
+    for (const [text, is] of [['\xff\xd8\xff\xe0', 'jpg'], ['GIF89a', 'gif'], ['RIFF0000WEBP', 'webp'], ['RIFF0000WAVE', 'wav'], ['ID3', 'mp3'], ['\xff\xfb\x90', 'mp3'], ['OggS', 'ogg'], ['0000ftypisom', 'mp4'], ['0000ftypM4A ', 'm4a'], ['0000ftypheic', null], ['\x1aE\xdf\xa3....webm', 'webm'], ['MZ', null], ['<html>', null]]) assert.equal(sniff(head(text)), is, text);
+  });
+});
+
+it('refuses to start with unsafe settings', () => {
+  const google = { GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'y' };
+  assert.throws(() => readConfig({ PUBLIC_URL: 'https://quiz.example' }), /GOOGLE_CLIENT_ID/);
+  assert.throws(() => readConfig({ PUBLIC_URL: 'https://quiz.example', ...google }), /ALLOWED_EMAILS/);
+  assert.throws(() => readConfig({ PUBLIC_URL: 'https://quiz.example', ...google, ALLOWED_EMAILS: 'a@x.com', DEV_LOGIN: '1' }), /DEV_LOGIN/);
+  assert.throws(() => readConfig({ PUBLIC_URL: 'http://quiz.example', ...google }), /https/);
+  assert.ok(readConfig({ PUBLIC_URL: 'https://quiz.example', ...google, ALLOWED_EMAILS: 'A@x.com' }).allowedEmails.has('a@x.com'));
+});

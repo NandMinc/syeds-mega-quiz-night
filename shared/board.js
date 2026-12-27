@@ -1,0 +1,96 @@
+// What a board is. Used by the server, which checks every board saved, and by the editor.
+//
+// board  = { title, rounds: [{ type: 'grid', categories: [{ name, clues: [clue] }] }] }
+// clue   = { value, question: slide, answer: slide }
+// slide  = { layout, text, media }
+// media  = null | { kind: 'image' | 'audio' | 'video', file } | { kind: 'youtube', id, start, end }
+//
+// `rounds` is a list, and each has a type, so a final round or a second board can be added without changing saved boards.
+
+export const LIMITS = { title: 80, category: 60, text: 600, categories: 8, rows: 8, value: 100_000 };
+
+/** The slide layouts, and the media each can hold. */
+export const LAYOUTS = {
+  text: { name: 'Text', media: [] },
+  image: { name: 'Image', media: ['image'] },
+  split: { name: 'Text + image', media: ['image'] },
+  video: { name: 'Video', media: ['video', 'youtube'] },
+  audio: { name: 'Audio', media: ['audio'] },
+};
+
+export const emptySlide = () => ({ layout: 'text', text: '', media: null });
+export const emptyClue = (value) => ({ value, question: emptySlide(), answer: emptySlide() });
+export const emptyCategory = (values) => ({ name: '', clues: values.map(emptyClue) });
+export const emptyBoard = (title = 'Untitled board') => ({ title, rounds: [{ type: 'grid', categories: Array.from({ length: 5 }, () => emptyCategory([100, 200, 300, 400, 500])) }] });
+
+export const isEmptySlide = (slide) => !slide.text.trim() && !slide.media;
+/** A clue without a question can't be played. */
+export const isPlayable = (clue) => !isEmptySlide(clue.question);
+
+/** The id in any kind of YouTube link, and where the link starts, or null. */
+export function readYouTube(text) {
+  const link = String(text ?? '').trim();
+  let url;
+  try { url = new URL(/^https?:/i.test(link) ? link : `https://${link}`); } catch { return null; }
+  const host = url.hostname.replace(/^(www|m|music)\./, '');
+  let id = null;
+  if (host === 'youtu.be') id = url.pathname.slice(1).split('/')[0];
+  else if (host === 'youtube.com' || host === 'youtube-nocookie.com') id = url.searchParams.get('v') ?? /^\/(?:embed|shorts|live)\/([^/]+)/.exec(url.pathname)?.[1];
+  if (!/^[\w-]{11}$/.test(id ?? '')) return null;
+  const time = url.searchParams.get('t') ?? url.searchParams.get('start') ?? '';
+  const [, h, m, s] = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/.exec(time) ?? [];
+  return { id, start: Number(h ?? 0) * 3600 + Number(m ?? 0) * 60 + Number(s ?? 0) };
+}
+
+export const FILE = /^[\w-]{22}\.[a-z0-9]{3,4}$/;
+
+const wrong = (message) => Object.assign(new Error(message), { status: 400, expected: true });
+const isObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+function text(value, most, what) {
+  if (typeof value !== 'string') throw wrong(`${what} is missing.`);
+  if (value.length > most) throw wrong(`${what} is too long. The most is ${most} characters.`);
+  return value;
+}
+const seconds = (value) => (Number.isInteger(value) && value > 0 && value < 86_400 ? value : 0);
+
+function cleanSlide(slide) {
+  if (!isObject(slide) || !Object.hasOwn(LAYOUTS, slide.layout)) throw wrong('A slide has an unknown layout.');
+  return { layout: slide.layout, text: text(slide.text, LIMITS.text, 'Slide text'), media: cleanMedia(slide) };
+}
+function cleanMedia({ layout, media }) {
+  if (!isObject(media) || !LAYOUTS[layout].media.includes(media.kind)) return null;
+  if (media.kind === 'youtube') {
+    if (!/^[\w-]{11}$/.test(media.id)) throw wrong("That isn't a YouTube video.");
+    const [start, end] = [seconds(media.start), seconds(media.end)];
+    return { kind: 'youtube', id: media.id, start, end: end > start ? end : 0 };
+  }
+  if (typeof media.file !== 'string' || !FILE.test(media.file)) throw wrong('A slide has an unknown file.');
+  return { kind: media.kind, file: media.file };
+}
+
+/** A copy with only what belongs in a board, or an error saying what's wrong with it. */
+export function cleanBoard(board) {
+  if (!isObject(board) || !Array.isArray(board.rounds) || board.rounds.length !== 1) throw wrong("That isn't a board.");
+  const [round] = board.rounds;
+  if (!isObject(round) || round.type !== 'grid' || !Array.isArray(round.categories)) throw wrong("That isn't a board.");
+  const { categories } = round;
+  const rows = categories[0]?.clues?.length;
+  if (categories.length < 1 || categories.length > LIMITS.categories) throw wrong(`A board has 1 to ${LIMITS.categories} categories.`);
+  if (!(rows >= 1 && rows <= LIMITS.rows)) throw wrong(`A category has 1 to ${LIMITS.rows} clues.`);
+  return {
+    title: text(board.title, LIMITS.title, 'The title').trim() || 'Untitled board',
+    rounds: [{
+      type: 'grid',
+      categories: categories.map((category) => {
+        if (!isObject(category) || !Array.isArray(category.clues) || category.clues.length !== rows) throw wrong('Every category needs the same number of clues.');
+        return {
+          name: text(category.name, LIMITS.category, 'A category name'),
+          clues: category.clues.map((clue) => {
+            if (!isObject(clue) || !Number.isInteger(clue.value) || clue.value < 0 || clue.value > LIMITS.value) throw wrong(`Points are whole numbers from 0 to ${LIMITS.value}.`);
+            return { value: clue.value, question: cleanSlide(clue.question), answer: cleanSlide(clue.answer) };
+          }),
+        };
+      }),
+    }],
+  };
+}

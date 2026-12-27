@@ -1,0 +1,213 @@
+// The board editor. It saves by itself a moment after each change.
+import { emptyCategory, emptyClue, isEmptySlide, isPlayable, LAYOUTS, LIMITS, readYouTube } from '/shared/board.js';
+import { api, ask, h, logo, toast, tryTo } from '../lib/dom.js';
+import { makeSlide } from '../lib/slide.js';
+
+const ACCEPT = { image: 'image/png,image/jpeg,image/gif,image/webp,image/avif', audio: 'audio/*,.mp3,.wav,.ogg,.m4a,.flac', video: 'video/mp4,video/webm' };
+const MAX_MB = 50;
+
+export async function editor(app, id) {
+  let { board, version } = await api(`/api/boards/${id}`).catch((error) => { if (error.status === 401) location.href = '/'; throw error; });
+  const round = board.rounds[0];
+
+  // Saving
+
+  const saved = h('span.saved', { role: 'status' }, 'Saved');
+  let [timer, saving, dirty, stuck] = [null, false, false, false];
+  function changed() {
+    dirty = true;
+    if (stuck) return;
+    saved.textContent = 'Saving…';
+    clearTimeout(timer);
+    timer = setTimeout(save, 700);
+  }
+  async function save() {
+    if (saving || !dirty || stuck) return;
+    clearTimeout(timer);
+    [saving, dirty] = [true, false];
+    try {
+      ({ version } = await api(`/api/boards/${id}`, { method: 'PUT', body: { version, board } }));
+      if (!dirty) saved.textContent = 'Saved';
+    } catch (error) {
+      dirty = true;
+      saved.textContent = 'Not saved';
+      if ([400, 401, 404, 409].includes(error.status)) {
+        stuck = error.status !== 400;
+        toast(error.message, true);
+        if (error.status === 409 && await ask('This board was changed somewhere else', { text: 'Load that version? What you changed here since then is lost.', yes: 'Load it', no: 'Not yet' })) { dirty = false; location.reload(); }
+      } else timer = setTimeout(save, 4000);
+    }
+    saving = false;
+    if (dirty && !stuck && saved.textContent !== 'Not saved') save();
+  }
+  addEventListener('beforeunload', (event) => { if (dirty || saving) { save(); event.preventDefault(); } });
+
+  // The board
+
+  const title = h('input.title-input', { type: 'text', value: board.title, maxLength: LIMITS.title, 'aria-label': 'Board title', placeholder: 'Board title', oninput() { board.title = this.value; changed(); } });
+  const grid = h('div.edit-grid');
+  const progress = h('span.progress');
+  const tools = h('div.row');
+  const host = h('button.button.primary', { onclick: tryTo(async () => {
+    await save();
+    if (dirty) throw new Error('The board isn’t saved yet. Try again in a moment.');
+    location.href = `/host/${(await api('/api/games', { method: 'POST', body: { board: id } })).code}`;
+  }) }, 'Host this board');
+  app.replaceChildren(
+    h('header.bar.light', {}, logo(true), title, saved, host),
+    h('main.editor', {}, h('div.section-head', {}, progress, tools), h('div.edit-scroll', {}, grid), h('p.hint', {}, 'Click a square to write its question and answer. Empty squares can’t be picked in a game.')));
+
+  const rows = () => round.categories[0].clues.length;
+  const summary = (slide) => slide.text.trim() || { image: 'Image', audio: 'Audio', video: 'Video', youtube: 'YouTube video' }[slide.media?.kind] || '';
+  function draw() {
+    const all = round.categories.flatMap((c) => c.clues);
+    progress.textContent = `${all.filter(isPlayable).length} of ${all.length} questions written`;
+    grid.style.setProperty('--columns', round.categories.length);
+    grid.replaceChildren(
+      ...round.categories.map((category, c) => h('div.edit-head', { class: `hue-${c}` },
+        h('textarea', { value: category.name, rows: 2, maxLength: LIMITS.category, placeholder: `Category ${c + 1}`, 'aria-label': `Name of category ${c + 1}`, oninput() { category.name = this.value.replace(/\n/g, ' '); changed(); }, onkeydown(event) { if (event.key === 'Enter') { event.preventDefault(); this.blur(); } } }),
+        h('div.edit-head-tools', {},
+          c > 0 && h('button', { title: 'Move left', 'aria-label': `Move category ${c + 1} left`, onclick: () => move(c, c - 1) }, '←'),
+          c < round.categories.length - 1 && h('button', { title: 'Move right', 'aria-label': `Move category ${c + 1} right`, onclick: () => move(c, c + 1) }, '→'),
+          round.categories.length > 1 && h('button', { title: 'Remove category', 'aria-label': `Remove category ${c + 1}`, onclick: () => removeCategory(c) }, '×')))),
+      ...Array.from({ length: rows() }, (_, r) => round.categories.map(({ clues }, c) => {
+        const clue = clues[r];
+        const done = isPlayable(clue);
+        return h('button.edit-cell', { class: done ? `hue-${c} done` : '', 'aria-label': `${clue.value} points: ${summary(clue.question) || 'empty'}`, onclick: () => openClue(c, r) },
+          h('strong', {}, String(clue.value)), h('span', {}, summary(clue.question) || 'Add a question'), done && isEmptySlide(clue.answer) && h('em', {}, 'No answer yet'));
+      })).flat());
+    tools.replaceChildren(
+      h('button.button', { disabled: round.categories.length >= LIMITS.categories, onclick() { round.categories.push(emptyCategory(round.categories[0].clues.map((x) => x.value))); update(); } }, 'Add category'),
+      h('button.button', { disabled: rows() >= LIMITS.rows, onclick() { const values = round.categories[0].clues.map((x) => x.value); const step = values.length > 1 ? values.at(-1) - values.at(-2) : values[0]; for (const c of round.categories) c.clues.push(emptyClue(Math.max(0, Math.min(LIMITS.value, values.at(-1) + step)))); update(); } }, 'Add row'),
+      h('button.button', { disabled: rows() <= 1, onclick: removeRow }, 'Remove last row'),
+      h('button.button', { onclick: setPoints }, 'Set points'));
+  }
+  const update = () => { draw(); changed(); };
+  function move(from, to) { round.categories.splice(to, 0, ...round.categories.splice(from, 1)); update(); }
+  const written = (clues) => clues.filter((x) => !isEmptySlide(x.question) || !isEmptySlide(x.answer)).length;
+  async function removeCategory(c) {
+    const n = written(round.categories[c].clues);
+    if (n && !await ask('Remove this category?', { text: `Its ${n === 1 ? 'question goes' : `${n} questions go`} with it.`, yes: 'Remove', danger: true })) return;
+    round.categories.splice(c, 1);
+    update();
+  }
+  async function removeRow() {
+    const n = written(round.categories.map((c) => c.clues.at(-1)));
+    if (n && !await ask('Remove the last row?', { text: `${n === 1 ? 'A question goes' : `${n} questions go`} with it.`, yes: 'Remove', danger: true })) return;
+    for (const c of round.categories) c.clues.pop();
+    update();
+  }
+  async function setPoints() {
+    const step = await ask('Points for the first row', { text: 'Each row below is worth that much more. 100 gives 100, 200, 300 and so on.', yes: 'Set points', input: { type: 'number', min: 1, max: LIMITS.value / LIMITS.rows, value: round.categories[0].clues[0].value || 100 } });
+    const n = Math.round(Number(step));
+    if (!step || !(n > 0) || n * rows() > LIMITS.value) return;
+    for (const c of round.categories) c.clues.forEach((x, r) => { x.value = n * (r + 1); });
+    update();
+  }
+
+  // One clue
+
+  function openClue(c, r) {
+    let [side, preview, uploading] = ['question', null, null];
+    const kept = {}; // media taken off a slide by changing its layout, in case they change back
+    const dialog = h('dialog.clue-editor', { onclose() { uploading?.abort(); preview?.destroy(); dialog.remove(); draw(); grid.children[round.categories.length * (r + 1) + c]?.focus(); } });
+    const go = (dc, dr) => {
+      const at = (c + dc) + (r + dr) * round.categories.length;
+      const all = round.categories.length * rows();
+      const next = (at + all) % all;
+      c = next % round.categories.length;
+      r = Math.floor(next / round.categories.length);
+      side = 'question';
+      build();
+    };
+    const stage = h('div.preview-frame');
+    let previewTimer;
+    const showPreview = (slide) => { preview?.destroy(); preview = makeSlide(slide, { controls: true }); stage.replaceChildren(preview.el); if (isEmptySlide(slide)) stage.append(h('p.preview-empty', {}, 'Your slide shows up here')); };
+
+    function build() {
+      uploading?.abort();
+      const category = round.categories[c];
+      const clue = category.clues[r];
+      const slide = clue[side];
+      const slideKey = `${c} ${r} ${side}`;
+      const setMedia = (media) => { slide.media = media; changed(); build(); };
+
+      function setLayout(layout) {
+        if (slide.media) kept[`${slideKey} ${slide.media.kind}`] = slide.media;
+        slide.layout = layout;
+        const { media } = LAYOUTS[layout];
+        if (!media.includes(slide.media?.kind)) slide.media = media.map((kind) => kept[`${slideKey} ${kind}`]).find(Boolean) ?? null;
+        changed();
+        build();
+      }
+      async function upload(file) {
+        if (!file) return;
+        const kinds = LAYOUTS[slide.layout].media;
+        if (file.size > MAX_MB * 1e6) return void toast(`That file is too big. The most is ${MAX_MB} MB.`, true);
+        const status = dialog.querySelector('.drop-status');
+        uploading?.abort();
+        const request = new XMLHttpRequest(); // fetch can't tell how far an upload is
+        uploading = request;
+        request.open('POST', '/api/media');
+        request.upload.onprogress = (e) => { if (status && e.lengthComputable) status.textContent = `Uploading, ${Math.round((e.loaded / e.total) * 100)}%`; };
+        request.onload = () => {
+          uploading = null;
+          let result = {};
+          try { result = JSON.parse(request.responseText); } catch { /* shown below */ }
+          if (request.status !== 201) { toast(result.error ?? 'The upload didn’t work.', true); return build(); }
+          if (!kinds.includes(result.kind)) { toast(`That’s ${result.kind === 'image' ? 'an image' : result.kind === 'audio' ? 'a sound' : 'a video'}, which doesn’t fit this layout.`, true); return build(); }
+          setMedia({ kind: result.kind, file: result.file });
+        };
+        request.onerror = () => { uploading = null; toast('The upload didn’t work. Check your connection.', true); build(); };
+        request.send(file);
+      }
+      function mediaFields() {
+        const kinds = LAYOUTS[slide.layout].media;
+        if (!kinds.length) return null;
+        const { media } = slide;
+        if (media) {
+          const names = { image: 'Image added', audio: 'Sound added', video: 'Video added', youtube: 'YouTube video added' };
+          const time = (name, label) => h('label.field.short', {}, h('span', {}, label), h('input', { type: 'number', min: 0, max: 86399, value: media[name] || '', placeholder: name === 'end' ? 'End' : '0', onchange() { media[name] = Math.max(0, Math.round(Number(this.value) || 0)); changed(); showPreview(slide); } }));
+          return h('div.field', {}, h('div.media-have', {}, h('strong', {}, names[media.kind]), h('button.button', { onclick: () => { delete kept[`${slideKey} ${media.kind}`]; setMedia(null); } }, 'Remove')), media.kind === 'youtube' && h('div.row', {}, time('start', 'Start at (seconds)'), time('end', 'Stop at (seconds)')), media.kind === 'youtube' && h('p.hint', {}, 'YouTube shows the video’s title for a moment. If that gives the answer away, upload the video instead.'));
+        }
+        const kind = kinds[0];
+        const what = { image: 'an image', audio: 'a sound file', video: 'an MP4 or WebM video' }[kind];
+        const picker = h('input', { type: 'file', accept: ACCEPT[kind], hidden: true, onchange() { upload(this.files[0]); } });
+        const drop = h('button.drop', { type: 'button', onclick: () => picker.click(),
+          ondragover(e) { e.preventDefault(); drop.classList.add('over'); }, ondragleave() { drop.classList.remove('over'); }, ondrop(e) { e.preventDefault(); drop.classList.remove('over'); upload(e.dataTransfer.files[0]); } },
+        h('strong', {}, `Choose ${what}`), h('span.drop-status', {}, kind === 'image' ? 'or drop or paste one here' : 'or drop one here'));
+        const link = kinds.includes('youtube') && h('label.field', {}, h('span', {}, 'Or paste a YouTube link'), h('input', { type: 'url', placeholder: 'https://www.youtube.com/watch?v=…', oninput() {
+          const found = readYouTube(this.value);
+          if (found) setMedia({ kind: 'youtube', ...found, end: 0 });
+          else if (this.value.length > 15) this.setCustomValidity('That isn’t a YouTube video link.'); else this.setCustomValidity('');
+        } }));
+        return h('div.field', {}, drop, picker, link);
+      }
+
+      const text = h('textarea', { value: slide.text, maxLength: LIMITS.text, rows: slide.layout === 'text' ? 6 : 3, placeholder: side === 'question' ? 'What is the question?' : 'What is the answer?', oninput() { slide.text = this.value; changed(); clearTimeout(previewTimer); if (preview && !isEmptySlide(slide) && !stage.querySelector('.preview-empty')) preview.setText(slide.text); else showPreview(slide); } });
+      const tab = (name, label) => h('button', { role: 'tab', 'aria-selected': String(side === name), onclick() { side = name; build(); } }, label, isEmptySlide(clue[name]) ? null : h('i.dot', { title: 'Written' }));
+      dialog.onpaste = (event) => {
+        const file = [...event.clipboardData.files][0];
+        if (file && LAYOUTS[slide.layout].media.length && !slide.media) { event.preventDefault(); upload(file); }
+      };
+      dialog.replaceChildren(
+        h('header', { class: `hue-${c}` },
+          h('div.clue-editor-title', {}, h('span', {}, category.name || `Category ${c + 1}`), h('label', {}, h('input', { type: 'number', min: 0, max: LIMITS.value, step: 50, value: clue.value, 'aria-label': 'Points', onchange() { clue.value = Math.min(LIMITS.value, Math.max(0, Math.round(Number(this.value) || 0))); this.value = clue.value; changed(); } }), 'points')),
+          h('div.row', {}, h('button.button', { onclick: () => go(-1, 0) }, 'Previous'), h('button.button', { onclick: () => go(1, 0) }, 'Next'), h('button.button.ink', { onclick: () => dialog.close() }, 'Done'))),
+        h('div.clue-editor-body', {},
+          h('div.fields', {},
+            h('div.tabs', { role: 'tablist' }, tab('question', 'Question'), tab('answer', 'Answer')),
+            h('fieldset.layouts', {}, h('legend', {}, 'Layout'), Object.entries(LAYOUTS).map(([layout, { name }]) => h('label', {}, h('input', { type: 'radio', name: 'layout', checked: slide.layout === layout, onchange: () => setLayout(layout) }), h(`span.layout-icon.icon-${layout}`, { 'aria-hidden': 'true' }, h('i'), h('i')), h('span', {}, name)))),
+            mediaFields(),
+            h('label.field', {}, h('span', {}, slide.layout === 'text' ? 'Text' : 'Text (optional)'), text)),
+          h('div.preview', {}, stage, side === 'answer' && h('p.hint', {}, 'Only the host sees this until they show the answer.'))));
+      showPreview(slide);
+      if (dialog.open && matchMedia('(pointer: fine)').matches) text.focus();
+    }
+    document.body.append(dialog);
+    build();
+    dialog.showModal();
+    if (matchMedia('(pointer: fine)').matches) dialog.querySelector('.fields textarea').focus();
+  }
+  draw();
+}

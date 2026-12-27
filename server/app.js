@@ -1,0 +1,211 @@
+// The web side: pages, sign-in, the API for boards and uploads, and the WebSocket that games run over.
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { extname, join, normalize, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
+import { cleanBoard, emptyBoard, isPlayable } from '../shared/board.js';
+import * as google from './google.js';
+import { problem } from './problem.js';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
+const MAX_BOARDS = 200;
+const files = new Map(); // path → { stamp, body, tag }
+
+async function load(path) {
+  const { mtimeMs, size } = await stat(path);
+  const stamp = `${mtimeMs} ${size}`;
+  if (files.get(path)?.stamp !== stamp) {
+    const body = await readFile(path);
+    files.set(path, { stamp, body, tag: `"${createHash('sha256').update(body).digest('base64url').slice(0, 22)}"` });
+  }
+  return files.get(path);
+}
+async function readJson(request, most = 1e6) {
+  const parts = [];
+  let size = 0;
+  for await (const part of request) {
+    size += part.length;
+    if (size > most) throw problem('Too much data.', 413);
+    parts.push(part);
+  }
+  try {
+    const value = JSON.parse(Buffer.concat(parts).toString('utf8') || '{}');
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+  } catch { /* refused below */ }
+  throw problem("That isn't JSON.");
+}
+const readCookie = (request, name) => new RegExp(`(?:^|;\\s*)${name}=([\\w.-]+)`).exec(request.headers.cookie ?? '')?.[1] ?? '';
+const same = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+export function createApp({ config, store, media, rooms }) {
+  const socket = config.origin.replace(/^http/, 'ws'); // older Safari doesn't count it as 'self'
+  const HEADERS = {
+    'Content-Security-Policy': `default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ${socket}; frame-src https://www.youtube-nocookie.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'strict-origin-when-cross-origin', // YouTube refuses to play without knowing the site
+  };
+  const redirectUri = `${config.origin}/auth/google/callback`;
+  const setCookie = (name, value, seconds) => `${name}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Lax${config.secure ? '; Secure' : ''}`;
+  const allowed = (email) => (config.devLogin && email === 'dev@localhost') || config.allowedEmails.has(email);
+  /** Looked up each time, so taking someone off the list works at once. */
+  function person(request) {
+    const user = store.userBySession(readCookie(request, 'session'));
+    return user && allowed(user.email) ? user : null;
+  }
+
+  async function api(request, path, json) {
+    const { method } = request;
+    if (method !== 'GET' && request.headers.origin !== config.origin) throw problem('Not from this site.', 403);
+    const is = (m, pattern) => (method === m ? pattern.exec(path) : null);
+    let match;
+
+    if (is('GET', /^\/api\/me$/)) return json({ user: person(request)?.email ?? null, google: config.google !== null, dev: config.devLogin });
+    if ((match = is('GET', /^\/api\/games\/([A-Za-z]{4})$/))) return json(rooms.about(match[1]));
+
+    const user = person(request);
+    if (!user) throw problem('Sign in first.', 401);
+    if (is('GET', /^\/api\/boards$/)) {
+      return json({
+        games: rooms.hostedBy(user.id),
+        boards: store.boards(user.id).map(({ id, title, changed, board }) => {
+          const { categories } = board.rounds[0];
+          return { id, title, changed, categories: categories.map((c) => c.name), rows: categories[0].clues.length, filled: categories.map((c) => c.clues.map(isPlayable)) };
+        }),
+      });
+    }
+    if (is('POST', /^\/api\/boards$/)) {
+      if (store.countBoards(user.id) >= MAX_BOARDS) throw problem(`You have ${MAX_BOARDS} boards. Delete one first.`, 409);
+      const { copy } = await readJson(request);
+      let board = emptyBoard();
+      if (copy !== undefined) {
+        board = store.board(user.id, String(copy))?.board;
+        if (!board) throw problem('That board is gone.', 404);
+        board.title = `${board.title.slice(0, 73)} (copy)`;
+      }
+      return json({ id: store.addBoard(user.id, board) }, 201);
+    }
+    if ((match = /^\/api\/boards\/([\w-]{16})$/.exec(path))) {
+      const [, id] = match;
+      if (method === 'GET') {
+        const found = store.board(user.id, id);
+        if (!found) throw problem('That board is gone.', 404);
+        return json(found);
+      }
+      if (method === 'PUT') {
+        const body = await readJson(request);
+        const version = store.saveBoard(user.id, id, Number(body.version), cleanBoard(body.board));
+        if (version === null) throw store.board(user.id, id) ? problem('This board was changed in another tab or on another device.', 409) : problem('That board is gone.', 404);
+        return json({ version });
+      }
+      if (method === 'DELETE') {
+        if (!store.deleteBoard(user.id, id)) throw problem('That board is gone.', 404);
+        return json({});
+      }
+    }
+    if (is('POST', /^\/api\/media$/)) return json(await media.save(user.id, request), 201);
+    if (is('POST', /^\/api\/games$/)) {
+      const { board: id } = await readJson(request);
+      const found = store.board(user.id, String(id));
+      if (!found) throw problem('That board is gone.', 404);
+      if (!found.board.rounds[0].categories.some((c) => c.clues.some(isPlayable))) throw problem('Write at least one question first.');
+      return json({ code: rooms.create(user.id, found.board) }, 201);
+    }
+    if ((match = is('DELETE', /^\/api\/games\/([A-Za-z]{4})$/))) { rooms.end(match[1], user.id); return json({}); }
+    throw problem('Not found.', 404);
+  }
+
+  async function auth(request, response, url) {
+    const go = (to, ...cookies) => response.writeHead(302, { ...HEADERS, Location: to, 'Cache-Control': 'no-store', ...(cookies.length ? { 'Set-Cookie': cookies } : {}) }).end();
+    const enter = (subject, email) => (allowed(email)
+      ? go('/', setCookie('session', store.signIn(subject, email), 60 * 24 * 3600), setCookie('login', '', 0))
+      : go('/?problem=not-invited', setCookie('login', '', 0)));
+    if (request.method === 'POST' && url.pathname === '/auth/logout') {
+      if (request.headers.origin !== config.origin) throw problem('Not from this site.', 403);
+      store.signOut(readCookie(request, 'session'));
+      return response.writeHead(204, { ...HEADERS, 'Set-Cookie': setCookie('session', '', 0) }).end();
+    }
+    if (request.method !== 'GET') throw problem('Not allowed.', 405);
+    if (url.pathname === '/auth/dev' && config.devLogin) return enter('dev', 'dev@localhost');
+    if (url.pathname === '/auth/google' && config.google) {
+      const login = google.startLogin(config.google, redirectUri);
+      return go(login.url, setCookie('login', `${login.state}.${login.verifier}`, 600));
+    }
+    if (url.pathname === '/auth/google/callback' && config.google) {
+      const [state = '', verifier = ''] = readCookie(request, 'login').split('.');
+      const code = url.searchParams.get('code');
+      if (!code || !state || !same(state, url.searchParams.get('state') ?? '')) return go('/?problem=sign-in', setCookie('login', '', 0));
+      try {
+        const { subject, email } = await google.finishLogin(config.google, redirectUri, code, verifier);
+        return enter(subject, email);
+      } catch (error) {
+        console.error(error.message);
+        return go('/?problem=sign-in', setCookie('login', '', 0));
+      }
+    }
+    throw problem('Not found.', 404);
+  }
+
+  const server = createServer(async (request, response) => {
+    const send = (status, body, type, extra) => response.writeHead(status, { ...HEADERS, 'Cache-Control': 'no-cache', 'Content-Type': type, ...extra }).end(body);
+    const json = (value, status = 200) => send(status, JSON.stringify(value), 'application/json', { 'Cache-Control': 'no-store' });
+    try {
+      const url = new URL(request.url, config.origin);
+      const path = url.pathname;
+      if (path === '/healthz') return send(200, 'ok', 'text/plain');
+      if (path.startsWith('/api/')) return await api(request, path, json);
+      if (path.startsWith('/auth/')) return await auth(request, response, url);
+      if (request.method !== 'GET' && request.method !== 'HEAD') throw problem('Not allowed.', 405);
+      if (path.startsWith('/media/')) return await media.send(path.slice(7), request, response, HEADERS);
+
+      const page = path === '/' || /^\/([A-Za-z]{4}|host\/[A-Za-z]{4}|edit\/[\w-]{16})$/.test(path);
+      const folder = path === '/shared/board.js' ? ROOT : join(ROOT, 'site');
+      const file = join(folder, page ? 'index.html' : normalize(decodeURIComponent(path)));
+      if (!file.startsWith(folder + (folder.endsWith(sep) ? '' : sep)) || !TYPES[extname(file)]) throw problem('Not found.', 404);
+      const { body, tag } = await load(file);
+      const had = (request.headers['if-none-match'] ?? '').split(',').map((t) => t.trim().replace(/^W\//, ''));
+      if (had.includes(tag)) return response.writeHead(304, { ...HEADERS, 'Cache-Control': 'no-cache', ETag: tag }).end();
+      return send(200, body, TYPES[extname(file)], { ETag: tag });
+    } catch (error) {
+      if (response.headersSent) return response.destroy();
+      if (error.code === 'ENOENT' || error.code === 'EISDIR' || error instanceof URIError) return json({ error: 'Not found.' }, 404);
+      if (!error.expected) console.error(error);
+      if (error.status === 413 || error.status === 415) response.setHeader('Connection', 'close'); // the rest of an upload isn't wanted
+      return json({ error: error.expected ? error.message : 'Something went wrong on the server.' }, error.expected ? error.status : 500);
+    }
+  });
+
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false });
+  server.on('upgrade', (request, raw, head) => {
+    raw.on('error', () => raw.destroy());
+    const url = new URL(request.url, config.origin);
+    // Browsers always say which site opens a WebSocket, and cookies go along, so other sites have to be kept out here
+    if (url.pathname !== '/live' || request.headers.origin !== config.origin) return raw.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    sockets.handleUpgrade(request, raw, head, (ws) => {
+      const send = (message) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(message)); };
+      ws.on('error', () => ws.terminate());
+      raw.setNoDelay(true);
+      let page;
+      try {
+        const wantsHost = url.searchParams.get('role') === 'host';
+        const user = wantsHost ? person(request) : null;
+        if (wantsHost && !user) throw problem('Sign in first.', 401);
+        page = rooms.connect(url.searchParams.get('code'), { host: user?.id ?? null, send, end: () => ws.close() });
+      } catch (error) {
+        if (!error.expected) console.error(error);
+        send({ t: 'refused', message: error.expected ? error.message : 'Something went wrong on the server.' });
+        return ws.close();
+      }
+      ws.on('message', (data, binary) => {
+        let message = null;
+        if (!binary) try { message = JSON.parse(data.toString()); } catch { /* refused as null */ }
+        page.receive(message);
+      });
+      ws.on('close', page.gone);
+    });
+  });
+  server.on('close', () => sockets.close());
+  return server;
+}

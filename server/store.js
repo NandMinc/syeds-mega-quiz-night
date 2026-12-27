@@ -1,0 +1,89 @@
+// Everything that's kept: people, their boards, what they uploaded, and running games (so a restart doesn't end one).
+import { createHash, randomBytes } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+
+const SESSION_MS = 60 * 24 * 3600_000;
+const hash = (secret) => createHash('sha256').update(secret).digest('hex');
+const newId = () => randomBytes(12).toString('base64url');
+
+export class Store {
+  #db;
+  #ready = new Map();
+
+  constructor(file) {
+    this.#db = new DatabaseSync(file);
+    this.#db.exec(`
+      PRAGMA busy_timeout = 2000;
+      PRAGMA journal_mode = WAL;
+      PRAGMA foreign_keys = ON;
+      CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, subject TEXT NOT NULL UNIQUE, email TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS sessions (secret TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS boards (
+        id TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, title TEXT NOT NULL, body TEXT NOT NULL,
+        version INTEGER NOT NULL, changed INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS boards_by_user ON boards (user, changed);
+      CREATE TABLE IF NOT EXISTS media (
+        file TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, bytes INTEGER NOT NULL, created INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS games (code TEXT PRIMARY KEY, body TEXT NOT NULL, changed INTEGER NOT NULL);`);
+  }
+  #sql(sql) {
+    if (!this.#ready.has(sql)) this.#ready.set(sql, this.#db.prepare(sql));
+    return this.#ready.get(sql);
+  }
+  close() { this.#db.close(); }
+
+  // People
+
+  signIn(subject, email, now = Date.now()) {
+    this.#sql('INSERT INTO users (id, subject, email) VALUES (?, ?, ?) ON CONFLICT (subject) DO UPDATE SET email = excluded.email').run(newId(), subject, email);
+    const { id } = this.#sql('SELECT id FROM users WHERE subject = ?').get(subject);
+    const secret = randomBytes(32).toString('base64url');
+    this.#sql('DELETE FROM sessions WHERE expires < ?').run(now);
+    this.#sql('INSERT INTO sessions (secret, user, expires) VALUES (?, ?, ?)').run(hash(secret), id, now + SESSION_MS);
+    return secret;
+  }
+  signOut(secret) { this.#sql('DELETE FROM sessions WHERE secret = ?').run(hash(secret)); }
+  userBySession(secret, now = Date.now()) {
+    return this.#sql('SELECT u.id, u.email FROM sessions s JOIN users u ON u.id = s.user WHERE s.secret = ? AND s.expires > ?').get(hash(secret), now) ?? null;
+  }
+
+  // Boards. Every method takes the person's id, so nobody reaches another's.
+
+  boards(user) {
+    return this.#sql('SELECT id, title, body, changed FROM boards WHERE user = ? ORDER BY changed DESC').all(user).map(({ body, ...rest }) => ({ ...rest, board: JSON.parse(body) }));
+  }
+  board(user, id) {
+    const row = this.#sql('SELECT id, version, body FROM boards WHERE id = ? AND user = ?').get(id, user);
+    return row ? { id: row.id, version: row.version, board: JSON.parse(row.body) } : null;
+  }
+  countBoards(user) { return this.#sql('SELECT count(*) AS n FROM boards WHERE user = ?').get(user).n; }
+  addBoard(user, board) {
+    const id = newId();
+    this.#sql('INSERT INTO boards (id, user, title, body, version, changed) VALUES (?, ?, ?, ?, 1, ?)').run(id, user, board.title, JSON.stringify(board), Date.now());
+    return id;
+  }
+  /** Saves over `version` and returns the new one, or null if the board has been saved from somewhere else since. */
+  saveBoard(user, id, version, board) {
+    const { changes } = this.#sql('UPDATE boards SET title = ?, body = ?, version = version + 1, changed = ? WHERE id = ? AND user = ? AND version = ?')
+      .run(board.title, JSON.stringify(board), Date.now(), id, user, version);
+    return changes ? version + 1 : null;
+  }
+  deleteBoard(user, id) { return this.#sql('DELETE FROM boards WHERE id = ? AND user = ?').run(id, user).changes > 0; }
+
+  // Uploads
+
+  mediaBytes(user) { return this.#sql('SELECT coalesce(sum(bytes), 0) AS n FROM media WHERE user = ?').get(user).n; }
+  addMedia(user, file, bytes) { this.#sql('INSERT INTO media (file, user, bytes, created) VALUES (?, ?, ?, ?)').run(file, user, bytes, Date.now()); }
+  /** Files older than `before` that no board and no running game uses. */
+  unusedMedia(before) {
+    return this.#sql(`SELECT file FROM media m WHERE created < ?
+      AND NOT EXISTS (SELECT 1 FROM boards WHERE instr(body, m.file)) AND NOT EXISTS (SELECT 1 FROM games WHERE instr(body, m.file))`).all(before).map((r) => r.file);
+  }
+  forgetMedia(file) { this.#sql('DELETE FROM media WHERE file = ?').run(file); }
+
+  // Running games
+
+  games() { return this.#sql('SELECT body FROM games').all().map((r) => JSON.parse(r.body)); }
+  saveGame(code, game) { this.#sql('INSERT OR REPLACE INTO games (code, body, changed) VALUES (?, ?, ?)').run(code, JSON.stringify(game), Date.now()); }
+  deleteGame(code) { this.#sql('DELETE FROM games WHERE code = ?').run(code); }
+}

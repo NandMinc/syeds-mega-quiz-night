@@ -1,0 +1,17 @@
+# For the server. Fill in the values marked CHANGE, or set them in the host's app settings.
+services:
+  quiz-night:
+    image: ghcr.io/nandminc/syeds-mega-quiz-night:main
+    restart: unless-stopped
+    user: "568:568"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:4700:4700"
+    volumes:
+      - /CHANGE/path/to/quiz-night:/data # must be writable by 568:568
+    environment:
+      PUBLIC_URL: https://CHANGE.example.com
+      ALLOWED_EMAILS: CHANGE@example.com
+    env_file: /CHANGE/path/to/quiz-night.env # GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET
