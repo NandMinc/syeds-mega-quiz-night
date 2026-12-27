@@ -23,6 +23,8 @@ Friends make Jeopardy-style boards and play them together from different places,
 - 2026-12-27: A game plays a copy of the board. Why: editing during a game can't break it.
 - 2026-12-27: YouTube is driven by messages to its frame, without its script. Why: no outside code runs on the site.
 - 2026-12-27: Uploads have unguessable names and are open to anyone who has one. Why: players have no account.
+- 2026-12-27: Board makers join with an invite link, then Google sign-in. `ALLOWED_EMAILS` is only the admins. Why: dozens of people, and nobody should collect their emails.
+- 2026-12-27: Someone removed is remembered, and at most 100 people can join. Why: the link alone mustn't undo a removal, or fill the disk if it gets around.
 
 ## Room for special events
 - `board.rounds` is a list and each round has a `type`. Only one `grid` round is allowed for now (`cleanBoard`). A final round is a

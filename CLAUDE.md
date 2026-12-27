@@ -17,7 +17,7 @@ No build step: plain Node (24 on the server) and plain JS pages.
 - `shared/board.js`: what a board is, its limits and slide layouts. Used by the server and the editor
 - `server/game.js`: the rules, as plain functions without clocks or sockets. `rooms.js`: live games, timing, who buzzed first
 - `server/app.js`: web, API, WebSocket. `store.js`: SQLite. `media.js`: uploads. `config.js`: settings. `google.js`: sign-in
-- `site/pages/`: `home`, `editor`, `host`, `play`. `site/lib/`: `live.js` (connection, server's clock), `slide.js` (one slide, synced media), `stage.js` (board, clue and scores, shared by host and player), `dom.js`
+- `site/pages/`: `home` (with `people`, for admins), `editor`, `host`, `play`. `site/lib/`: `live.js` (connection, server's clock), `slide.js` (one slide, synced media), `stage.js` (board, clue and scores, shared by host and player), `dom.js`
 - `tests/`: `server.test.js` runs the real server with lagging players
 - `docs/`: design, progress, hosting, workflow
 
@@ -25,7 +25,7 @@ No build step: plain Node (24 on the server) and plain JS pages.
 - The server decides everything. `view()` in `game.js` is the only thing that sends a game out: answers and unopened questions go to the host only.
 - Anything that happens "now" for everyone gets a moment on the server's clock, a little ahead (`TIMING.lead`).
 - The site is open to the internet: people's words go in with `h()` as text, never `innerHTML`. Uploads are judged by their bytes.
-- Every `Store` method on someone's data takes their id.
+- Every `Store` method on someone's data takes their id. Making boards takes an invite; `/api/people` and `/api/invite` are for admins (`ALLOWED_EMAILS`).
 - Saved boards outlive code: a change to their shape needs a way to read the old ones.
 - Never commit secrets or `.env`. Every behavior change gets a test. Keep this file at 60 lines or fewer.
 

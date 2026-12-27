@@ -185,6 +185,77 @@ describe('boards', () => {
   });
 });
 
+describe('the invite link', () => {
+  const realFetch = globalThis.fetch;
+  /** Signs in through the site's real addresses, with a stand-in for Google's answer. Returns where it led, and the session. */
+  async function signIn(who, invite = '') {
+    config.google = { clientId: 'client', clientSecret: 'secret' };
+    const claims = { iss: 'https://accounts.google.com', aud: 'client', exp: Date.now() / 1000 + 60, sub: who, email: `${who}@y.com`, email_verified: true };
+    const token = `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.x`;
+    globalThis.fetch = (url, options) => (String(url).startsWith('https://oauth2.googleapis.com/') ? Promise.resolve(Response.json({ id_token: token })) : realFetch(url, options));
+    try {
+      const jar = (r) => r.headers.getSetCookie().map((c) => c.split(';')[0]);
+      const opened = invite ? jar(await fetch(invite)) : [];
+      const start = await fetch(`${site}/auth/google`, { redirect: 'manual' });
+      const state = new URL(start.headers.get('location')).searchParams.get('state');
+      const back = await fetch(`${site}/auth/google/callback?code=1&state=${state}`, { redirect: 'manual', headers: { cookie: [...opened, ...jar(start)].join('; ') } });
+      return { to: back.headers.get('location'), session: jar(back).find((c) => c.startsWith('session=')) ?? '' };
+    } finally { globalThis.fetch = realFetch; config.google = null; }
+  }
+  const link = async () => (await call('/api/people')).link;
+  const find = async (who) => (await call('/api/people')).people.find((p) => p.email === `${who}@y.com`);
+
+  it('lets people in, who can then come back without it', async () => {
+    assert.deepEqual(await signIn('stranger'), { to: '/?problem=not-invited', session: '' });
+    assert.equal(await find('stranger'), undefined);
+    const first = await signIn('friend', await link());
+    assert.equal(first.to, '/');
+    assert.deepEqual(await call('/api/me', { as: first.session }), { status: 200, user: 'friend@y.com', google: false, dev: false });
+    assert.equal((await call('/api/boards', { method: 'POST', body: {}, as: first.session })).status, 201);
+    assert.equal((await signIn('friend')).to, '/');
+    assert.equal((await find('friend')).boards, 1);
+  });
+  it('stops working when replaced, without putting anyone out', async () => {
+    const old = await link();
+    const { session } = await signIn('early', old);
+    assert.notEqual((await call('/api/invite', { method: 'POST', body: {} })).link, old);
+    assert.equal((await signIn('late', old)).to, '/?problem=not-invited');
+    assert.equal((await call('/api/boards', { as: session })).status, 200);
+  });
+  it('doesn’t let someone back in who was removed, until an admin does', async () => {
+    const { session } = await signIn('rude', await link());
+    const { id } = await find('rude');
+    const { id: board } = await call('/api/boards', { method: 'POST', body: { }, as: session });
+    const made = await call(`/api/boards/${board}`, { as: session });
+    made.board.rounds[0].categories[0].clues[0].question.text = 'Q';
+    await call(`/api/boards/${board}`, { method: 'PUT', body: made, as: session });
+    const { code } = await call('/api/games', { method: 'POST', body: { board }, as: session });
+    assert.equal((await call(`/api/games/${code}`)).status, 200);
+    assert.equal((await call(`/api/people/${id}`, { method: 'PUT', body: { allowed: false } })).status, 200);
+    assert.equal((await call('/api/boards', { as: session })).status, 401);
+    assert.equal((await call(`/api/games/${code}`)).status, 404); // their game ended
+    assert.deepEqual(await signIn('rude', await link()), { to: '/?problem=removed', session: '' });
+    await call(`/api/people/${id}`, { method: 'PUT', body: { allowed: true } });
+    assert.equal((await call('/api/boards', { as: session })).boards.length, 1);
+  });
+  it('is only for admins to see and change', async () => {
+    const { session } = await signIn('curious', await link());
+    const { id } = await find('curious');
+    for (const as of [session, '']) {
+      const refused = as ? 403 : 401;
+      assert.equal((await call('/api/people', { as })).status, refused);
+      assert.equal((await call('/api/invite', { method: 'POST', body: {}, as })).status, refused);
+      assert.equal((await call(`/api/people/${id}`, { method: 'PUT', body: { allowed: true }, as })).status, refused);
+    }
+    assert.equal((await call('/api/me')).admin, true);
+  });
+  it('tells the page whether it still works', async () => {
+    const opened = async (url) => call('/api/me', { as: (await fetch(url)).headers.getSetCookie()[0].split(';')[0] });
+    assert.equal((await opened(await link())).invited, true);
+    assert.equal((await opened(`${site}/invite/wrong`)).invited, undefined);
+  });
+});
+
 describe('uploads', () => {
   it('are saved, served in parts, and limited', async () => {
     const saved = await call('/api/media', { method: 'POST', body: PNG });

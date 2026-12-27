@@ -1,12 +1,21 @@
 // Start page: join a game, and your boards when you're signed in.
-import { api, ask, h, logo, toast, tryTo } from '../lib/dom.js';
+import { api, ask, h, toast, tryTo } from '../lib/dom.js';
+import { people } from './people.js';
 
-const PROBLEMS = { 'not-invited': 'That Google account isn’t on the list of board makers. Ask whoever runs the site to add you. You can still join games.', 'sign-in': 'Signing in didn’t work. Try again.' };
+const PROBLEMS = {
+  'not-invited': 'That Google account can’t make boards yet. Ask a friend who runs the site for the invite link. You can still join games.',
+  'old-invite': 'That invite link doesn’t work any more. Ask for the new one.',
+  removed: 'That Google account can’t make boards any more. You can still join games.',
+  full: 'There’s no room for more board makers. Tell whoever runs the site.',
+  'sign-in': 'Signing in didn’t work. Try again.',
+};
 
 export async function home(app) {
-  const issue = PROBLEMS[new URLSearchParams(location.search).get('problem')];
-  if (issue) history.replaceState(null, '', '/');
   const me = await api('/api/me');
+  const byInvite = location.pathname.startsWith('/invite/');
+  const issue = PROBLEMS[byInvite && !me.user && !me.invited ? 'old-invite' : new URLSearchParams(location.search).get('problem')];
+  // The invite stays in the address until they're in: some apps' built-in browsers can't sign in, and it can be copied to a real one
+  if (issue || (byInvite && me.user)) history.replaceState(null, '', '/');
 
   const code = h('input.code-input', { type: 'text', name: 'code', maxLength: 4, autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, placeholder: 'ABCD', 'aria-label': 'Game code', oninput() { this.value = this.value.toUpperCase().replace(/[^A-Z]/g, ''); } });
   const join = h('form.join', {
@@ -23,7 +32,8 @@ export async function home(app) {
   app.replaceChildren(hero, main);
   if (issue) toast(issue, true);
   if (!me.user) {
-    main.append(h('section.signin', {}, h('div', {}, h('h2', {}, 'Make and host boards'), h('p', {}, 'Sign in to write questions with pictures, sound and video, then host them for your friends.')),
+    main.append(h('section.signin', {}, h('div', {}, h('h2', {}, me.invited ? 'You’re invited to make boards' : 'Make and host boards'), h('p', {}, 'Sign in to write questions with pictures, sound and video, then host them for your friends.'),
+      me.invited && h('p', {}, 'If Google won’t let you sign in here, open this link in Safari or Chrome.')),
       h('div.row', {}, me.google && h('a.button.primary.big', { href: '/auth/google' }, 'Sign in with Google'), me.dev && h('a.button.big', { href: '/auth/dev' }, 'Sign in as local tester'))));
     return;
   }
@@ -54,4 +64,5 @@ export async function home(app) {
         h('button.button.quiet', { onclick: tryTo(async () => { if (await ask(`Delete “${b.title}”?`, { text: 'The board and its questions can’t be brought back.', yes: 'Delete', danger: true })) { await api(`/api/boards/${b.id}`, { method: 'DELETE' }); await refresh(); } }) }, 'Delete')));
   }
   await refresh();
+  if (me.admin) main.append(await people());
 }

@@ -7,5 +7,7 @@ Make quiz boards and play them live with friends. One person hosts, and everyone
 - Buzzers that go by when you pressed, not how fast your connection is
 - Teams, or everyone for themselves
 
+Board makers sign in with Google after opening an invite link, which the site's admins find on the start page. Players need no account.
+
 Try it: `npm install`, put `DEV_LOGIN=1` in a file called `.env`, then `npm start` and open http://localhost:4700.
 To test alone, open the player's page in a private window.

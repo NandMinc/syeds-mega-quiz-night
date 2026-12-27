@@ -12,6 +12,7 @@ import { problem } from './problem.js';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 const MAX_BOARDS = 200;
+const MAX_MEMBERS = 100; // if the invite link gets around, the uploads still can't fill the disk
 const files = new Map(); // path → { stamp, body, tag }
 
 async function load(path) {
@@ -49,12 +50,16 @@ export function createApp({ config, store, media, rooms }) {
   };
   const redirectUri = `${config.origin}/auth/google/callback`;
   const setCookie = (name, value, seconds) => `${name}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Lax${config.secure ? '; Secure' : ''}`;
-  const allowed = (email) => (config.devLogin && email === 'dev@localhost') || config.allowedEmails.has(email);
+  const isAdmin = (email) => (config.devLogin && email === 'dev@localhost') || config.allowedEmails.has(email);
   /** Looked up each time, so taking someone off the list works at once. */
   function person(request) {
     const user = store.userBySession(readCookie(request, 'session'));
-    return user && allowed(user.email) ? user : null;
+    if (!user) return null;
+    const admin = isAdmin(user.email);
+    return admin || user.allowed === 1 ? { id: user.id, email: user.email, admin } : null;
   }
+  const inviteLink = () => `${config.origin}/invite/${store.invite()}`;
+  const isInvited = (request) => same(readCookie(request, 'invite'), store.invite());
 
   async function api(request, path, json) {
     const { method } = request;
@@ -62,11 +67,28 @@ export function createApp({ config, store, media, rooms }) {
     const is = (m, pattern) => (method === m ? pattern.exec(path) : null);
     let match;
 
-    if (is('GET', /^\/api\/me$/)) return json({ user: person(request)?.email ?? null, google: config.google !== null, dev: config.devLogin });
+    if (is('GET', /^\/api\/me$/)) {
+      const me = person(request);
+      return json({ user: me?.email ?? null, google: config.google !== null, dev: config.devLogin, admin: me?.admin || undefined, invited: (!me && isInvited(request)) || undefined });
+    }
     if ((match = is('GET', /^\/api\/games\/([A-Za-z]{4})$/))) return json(rooms.about(match[1]));
 
     const user = person(request);
     if (!user) throw problem('Sign in first.', 401);
+    if (/^\/api\/(people|invite)(\/|$)/.test(path)) {
+      if (!user.admin) throw problem('Only the site’s admins can do that.', 403);
+      if (is('GET', /^\/api\/people$/)) return json({ link: inviteLink(), people: store.members().filter((m) => !isAdmin(m.email)) });
+      if (is('POST', /^\/api\/invite$/)) { store.newInvite(); return json({ link: inviteLink() }); }
+      if ((match = is('PUT', /^\/api\/people\/([\w-]{16})$/))) {
+        const [, id] = match;
+        const { allowed } = await readJson(request);
+        if (typeof allowed !== 'boolean') throw problem('Say whether they may make boards.');
+        if (!store.setMember(id, allowed)) throw problem('That person is gone.', 404);
+        if (!allowed) for (const { code } of rooms.hostedBy(id)) rooms.end(code, id); // a host's page stays connected otherwise
+        return json({});
+      }
+      throw problem('Not found.', 404);
+    }
     if (is('GET', /^\/api\/boards$/)) {
       return json({
         games: rooms.hostedBy(user.id),
@@ -119,9 +141,19 @@ export function createApp({ config, store, media, rooms }) {
 
   async function auth(request, response, url) {
     const go = (to, ...cookies) => response.writeHead(302, { ...HEADERS, Location: to, 'Cache-Control': 'no-store', ...(cookies.length ? { 'Set-Cookie': cookies } : {}) }).end();
-    const enter = (subject, email) => (allowed(email)
-      ? go('/', setCookie('session', store.signIn(subject, email), 60 * 24 * 3600), setCookie('login', '', 0))
-      : go('/?problem=not-invited', setCookie('login', '', 0)));
+    const enter = (subject, email) => {
+      const refuse = (why) => go(`/?problem=${why}`, setCookie('login', '', 0));
+      if (!isAdmin(email)) {
+        const membership = store.membership(subject);
+        if (membership === 0) return refuse('removed');
+        if (membership === null) {
+          if (!isInvited(request)) return refuse('not-invited');
+          if (store.countMembers() >= MAX_MEMBERS) return refuse('full');
+          store.addMember(subject, email);
+        }
+      }
+      return go('/', setCookie('session', store.signIn(subject, email), 60 * 24 * 3600), setCookie('login', '', 0), setCookie('invite', '', 0));
+    };
     if (request.method === 'POST' && url.pathname === '/auth/logout') {
       if (request.headers.origin !== config.origin) throw problem('Not from this site.', 403);
       store.signOut(readCookie(request, 'session'));
@@ -160,7 +192,10 @@ export function createApp({ config, store, media, rooms }) {
       if (request.method !== 'GET' && request.method !== 'HEAD') throw problem('Not allowed.', 405);
       if (path.startsWith('/media/')) return await media.send(path.slice(7), request, response, HEADERS);
 
-      const page = path === '/' || /^\/([A-Za-z]{4}|host\/[A-Za-z]{4}|edit\/[\w-]{16})$/.test(path);
+      const invite = /^\/invite\/([\w-]{1,64})$/.exec(path);
+      // Kept in a cookie until they're back from Google. An old link clears it, so the page can say so.
+      if (invite) response.setHeader('Set-Cookie', same(invite[1], store.invite()) ? setCookie('invite', invite[1], 3600) : setCookie('invite', '', 0));
+      const page = path === '/' || invite || /^\/([A-Za-z]{4}|host\/[A-Za-z]{4}|edit\/[\w-]{16})$/.test(path);
       const folder = path === '/shared/board.js' ? ROOT : join(ROOT, 'site');
       const file = join(folder, page ? 'index.html' : normalize(decodeURIComponent(path)));
       if (!file.startsWith(folder + (folder.endsWith(sep) ? '' : sep)) || !TYPES[extname(file)]) throw problem('Not found.', 404);

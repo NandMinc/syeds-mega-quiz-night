@@ -4,7 +4,7 @@ import { h } from './lib/dom.js';
 const app = document.getElementById('app');
 const [, first = '', second = ''] = location.pathname.split('/');
 try {
-  if (!first) await (await import('./pages/home.js')).home(app);
+  if (!first || first === 'invite') await (await import('./pages/home.js')).home(app);
   else if (first === 'edit') await (await import('./pages/editor.js')).editor(app, second);
   else if (first === 'host') await (await import('./pages/host.js')).host(app, second.toUpperCase());
   else await (await import('./pages/play.js')).play(app, first.toUpperCase());
