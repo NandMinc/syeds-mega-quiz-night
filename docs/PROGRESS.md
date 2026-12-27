@@ -4,8 +4,7 @@
 | Task | Issue | Who | Files it owns | State |
 | --- | --- | --- | --- | --- |
 | Hosting | see issues | Nathan's Claude | server side only | waiting for the keys and the app |
-| Advanced slide editor | #6 | Nathan's Claude | slides, both editors, `game.js` | in review |
-| Game kit, import, themes | #8, #9, #10 | Nathan's Claude | `shared/`, `game.js`, `site/` | in review, on top of #6 |
+| Ordering answers | #12 | Nathan's Claude | `game.js`, `site/` | in review |
 
 ## Next
 1. A real game night, then fix what annoyed people
@@ -18,6 +17,7 @@
 - In WebKit, a "Refused to apply a stylesheet" warning comes from Playwright's screenshots, not from the site.
 
 ## Log (last ~10; older entries go to docs/archive/)
+- 2026-12-27 [Nathan's Claude]: Answers by putting things in order (#12).
 - 2026-12-27 [Nathan's Claude]: Rules slides, several boards, a final question, gimmicks, points by hand (#8), PowerPoint and Google Slides import (#9), light and dark, sound from links (#10).
 - 2026-12-27 [Nathan's Claude]: Advanced slide editor behind a button, and up to 10 slides per question and per answer (#6).
 - 2026-12-27 [Nathan's Claude]: Invite link for board makers (#3). `ALLOWED_EMAILS` is now only the admins, and uploads are 250 MB per person.

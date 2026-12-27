@@ -327,3 +327,66 @@ it('a board keeps how a question is answered, and nothing made up', () => {
   Object.assign(one, { reply: 'image' }); Object.assign(two, { reply: 'constructor' }); Object.assign(three, { reply: '' });
   assert.deepEqual(cleanBoard(board).rounds[0].categories[0].clues.slice(0, 3).map((x) => x.reply), ['image', undefined, undefined]);
 });
+
+const things = (...names) => names.map((name) => ({ name, file: null }));
+/** The order a player sends for these names. */
+const orderOf = (game, ...names) => names.map((name) => g.view(game, { host: true }).clue.items.find((x) => x.name === name).id);
+it('things to sort come shuffled, without a hint of the right order', () => {
+  const { game, people: [a, b] } = setup({ change: (x) => { Object.assign(x.rounds[0].categories[0].clues[0], { reply: 'order', items: things('One', 'Two', '', 'Three', 'Four') }); } });
+  const send = (who, order) => g.sendIn(game, who, { files: [], order }, 2000);
+  g.pick(game, 0, 0);
+  g.show(game, 1000);
+  assert.doesNotMatch(seen(game, a), /Two|mixed|right/);
+  g.openBuzzers(game, 1000);
+  const mine = g.view(game, { you: a.id }).clue;
+  assert.deepEqual(mine.items.map((x) => x.id), [0, 1, 2, 3]);
+  assert.notDeepEqual(mine.items.map((x) => x.name), ['One', 'Two', 'Three', 'Four']);
+  assert.deepEqual([mine.right, mine.mixed], [undefined, undefined]);
+  for (const bad of [undefined, 'x', [0, 1], [0, 1, 2, 2], [0, 1, 2, 9], [0, 1, 2, 3, 3]]) assert.throws(() => send(a, bad), /everything/);
+  send(a, orderOf(game, 'Two', 'One', 'Three', 'Four'));
+  send(b, orderOf(game, 'One', 'Two', 'Three', 'Four'));
+  assert.deepEqual(game.clue.sent[1].order, g.view(game, { host: true }).clue.right);
+  g.markByCloseness(game);
+  assert.deepEqual([game.scores[a.id], game.scores[b.id], game.turn], [50, 100, b.id]);
+  g.markByCloseness(game); // again changes nothing
+  assert.deepEqual([game.scores[a.id], game.scores[b.id]], [50, 100]);
+  g.reveal(game, 3000);
+  assert.ok(g.view(game, { you: a.id }).clue.right);
+});
+it('in the final, the closest order wins the wager and the furthest loses it', () => {
+  const { game, people } = setup({ players: 7, change: (x) => { x.final = { ...emptyFinal(), question: words('Rank them'), more: { question: [words('These')], answer: [] }, reply: 'order', items: things('1', '2', '3', '4', '5') }; } });
+  for (const p of people) game.scores[p.id] = 1000;
+  g.startFinal(game);
+  for (const p of people) g.wager(game, p, 100);
+  g.finalQuestion(game);
+  g.show(game, 1000);
+  assert.equal(g.view(game, { you: people[0].id }).clue.items, null); // the list waits for the last slide
+  g.next(game, 2000);
+  assert.equal(g.view(game, { you: people[0].id }).clue.items.length, 5);
+  const orders = ['12345', '21345', '21345', '21354', '54321', '53421'];
+  orders.forEach((x, i) => g.write(game, people[i], orderOf(game, ...x)));
+  assert.throws(() => g.write(game, people[6], 'words'), /everything/);
+  assert.equal(g.view(game).clue.final, undefined);
+  assert.deepEqual(g.view(game, { you: people[1].id }).final.answered.length, 6);
+  assert.throws(() => g.markByCloseness(game)); // not while they're still at it
+  g.lockFinal(game, true);
+  g.markByCloseness(game);
+  // Second and third are equally close, and share second place. Whoever sent nothing comes last
+  assert.deepEqual(people.map((p) => game.scores[p.id]), [1100, 1050, 1050, 950, 900, 900, 900]);
+  g.mark(game, people[4].id, 0);
+  assert.equal(game.scores[people[4].id], 1000);
+});
+it('a board keeps what is to be put in order, and refuses nonsense', () => {
+  const board = emptyBoard();
+  const [one, two] = board.rounds[0].categories[0].clues;
+  Object.assign(one, { reply: 'order', items: [{ name: 'A', file: 'x'.repeat(22) + '.png', more: 1 }, { name: '', file: null }], question: words('Q') });
+  Object.assign(two, { reply: 'text', items: things('gone') });
+  const [clean, other] = cleanBoard(board).rounds[0].categories[0].clues;
+  assert.deepEqual(clean.items, [{ name: 'A', file: 'x'.repeat(22) + '.png' }, { name: '', file: null }]);
+  assert.equal(other.items, undefined);
+  for (const items of [undefined, [null], [{ name: 'A', file: '../x' }], [{ file: null }], Array(16).fill({ name: 'A', file: null })]) { one.items = items; assert.throws(() => cleanBoard(board)); }
+  // With one thing there's nothing to sort: the buzzers it is
+  const { game } = setup({ change: (x) => { Object.assign(x.rounds[0].categories[0].clues[0], { reply: 'order', items: things('A') }); } });
+  open(game, 0, 0);
+  assert.equal(game.clue.stage, 'open');
+});

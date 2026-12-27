@@ -8,6 +8,8 @@ const numberIn = (text) => { const found = /\d[\d,. ]*/.exec(text)?.[0].replace(
 const middle = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
 /** Whether a question asks for a picture, like “bring me a screenshot” or “paste it into the channel”. */
 export const wantsPicture = (words) => /\b(screen ?shots?|paste (it|them|your|a)|(send|bring|post|upload|show)( me| us| in)? (a|an|your|the) (\w+ )?(pic(ture)?|photo|image|selfie|drawing)s?)\b/i.test(words);
+/** Whether a question asks to sort things. */
+export const wantsOrder = (words) => /\b((sort|rank|order|arrange) (these|them|the|my|all|your)\b|(put|place|get) .{0,40}\bin (the )?(right |correct )?order)\b/i.test(words);
 export const tidy = (text) => text.replace(/\s+/g, ' ').trim();
 
 /** The board on a slide: { columns: [{ name, cells: [{ text, to } | null] }], last: a slide that stands apart, or -1 } */
@@ -79,4 +81,49 @@ export function sortDeck(slides) {
   }
   intro.forEach((i) => used.add(i));
   return { rounds, intro, final, guessed: first < 0, left: slides.flatMap((s, i) => (s && !used.has(i) ? [i] : [])) };
+}
+
+const textOf = (o) => tidy(o.paras.map((p) => p.runs.map((r) => r.t).join('')).join(' '));
+/** Pictures on a slide the way one reads them: row by row, from the left. */
+function inRows(images) {
+  const rows = [];
+  for (const o of [...images].sort((a, b) => a.y + a.h / 2 - b.y - b.h / 2)) {
+    const middle = o.y + o.h / 2;
+    const row = rows.at(-1);
+    if (row && middle - row.at < Math.min(o.h, row.h) / 2) row.list.push(o); else rows.push({ at: middle, h: o.h, list: [o] });
+  }
+  return rows.flatMap((r) => r.list.sort((a, b) => a.x - b.x));
+}
+/** The words right above or below a picture, if they're no wider than a caption. */
+function captions(slide, images) {
+  const free = slide.objs.filter((o) => o.type === 'box' && textOf(o) && textOf(o).length <= 60 && o.w < 500);
+  const near = images.flatMap((image) => free.map((box) => {
+    const aside = Math.abs(image.x + image.w / 2 - box.x - box.w / 2);
+    const gap = Math.min(Math.abs(image.y - box.y - box.h), Math.abs(box.y - image.y - image.h));
+    return { image, box, far: gap + aside / 3, fits: gap < 60 && aside < Math.max(image.w, box.w) / 2 };
+  })).filter((x) => x.fits).sort((a, b) => a.far - b.far);
+  const [found, taken] = [new Map(), new Set()];
+  for (const { image, box } of near) if (!found.has(image) && !taken.has(box)) { found.set(image, textOf(box)); taken.add(box); }
+  return found;
+}
+/**
+ * The things to sort on a question's slides, in the right order if the answer's slides tell: by the numbers beside the same
+ * pictures there, or else by where they are. { items: [{ name, file }], known: whether that worked }
+ */
+export function itemsFrom(question, answer, most) {
+  const pictures = (slide) => (slide.layout === 'free' ? slide.objs.filter((o) => o.type === 'image' && o.media?.file) : []);
+  const slide = [...question].sort((a, b) => pictures(b).length - pictures(a).length)[0];
+  const images = inRows(pictures(slide)).filter((o, i, all) => all.findIndex((x) => x.media.file === o.media.file) === i).slice(0, most);
+  if (images.length < 3) return { items: [], known: false };
+  const names = captions(slide, images);
+  const items = images.map((o) => ({ name: (names.get(o) ?? '').replace(/^\d+[.)]\s*/, ''), file: o.media.file }));
+  for (const other of answer) {
+    const there = inRows(pictures(other)).filter((o) => items.some((x) => x.file === o.media.file));
+    if (new Set(there.map((o) => o.media.file)).size !== items.length || there.length !== items.length) continue;
+    const said = captions(other, there);
+    const numbers = there.map((o) => Number(/^#?(\d+)[.)](?!\d)/.exec(said.get(o) ?? '')?.[1] ?? NaN));
+    const sorted = numbers.every((n) => n > 0) && new Set(numbers).size === numbers.length ? there.map((o, i) => [numbers[i], o]).sort((a, b) => a[0] - b[0]).map(([, o]) => o) : there;
+    return { items: sorted.map((o) => items.find((x) => x.file === o.media.file)), known: true };
+  }
+  return { items, known: false };
 }

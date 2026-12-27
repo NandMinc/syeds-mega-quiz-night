@@ -44,6 +44,11 @@ Friends make Jeopardy-style boards and play them together from different places,
   switch it during the game, until someone has answered. The stage is then `sending` where it would be `open`.
 - `clue.sent` keeps them in order of arrival. `view()` shows each only to its sender (or team) and the host until it's marked or the
   answer is out. Sending again replaces an unmarked one, with the new time. After a mark without points they can try again.
+- `clue.reply` `'order'` asks to put `clue.items` in order; the board keeps them in the right order. `clue.mixed` is the shuffle for
+  this game, and things are numbered by their place in it, so what players get says nothing. They get the list when they can start: once
+  the host opens it, or in the final (`final.reply`) once its last slide is up. `compareOrder` says how close an order is.
+- The importer and the editor find things to sort on the slides (`itemsFrom` in `deck.js`): pictures with their captions, in the order of
+  the same pictures on the answer's slide.
 - Players have no account: `POST /api/games/CODE/picture` goes by the player's key, only while their picture is asked for. It takes
   pictures up to 5 MB, 12 per question and 60 MB per game, and they count for the host's space. They go a day after the game.
 - Pages redraw a picture before sending it, so a photo's hidden details (such as where it was taken) stay behind.

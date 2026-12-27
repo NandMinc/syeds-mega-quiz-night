@@ -3,6 +3,7 @@ import { isUsable, needsClue, needsTarget } from '/shared/cards.js';
 import { api, ask, h, logo, pickOne, region, toast } from '../lib/dom.js';
 import { alarm, connect } from '../lib/live.js';
 import { boardData, connection, makeBoard, makeClue, makeNews, makeResults, makeScores, makeSent, makeSheets, nameOf, playerName, scoreData, sentRows, sheetRows, volumeControl } from '../lib/stage.js';
+import { makeOrder } from '../lib/order.js';
 import { ACCEPT, sendPicture } from '../lib/upload.js';
 
 /** Says who this browser is, so a reload or a lost connection keeps your seat. */
@@ -97,6 +98,7 @@ export async function play(app, code) {
 
   // Questions where everyone sends in an answer
 
+  const sorter = makeOrder((order) => { if (s.clue?.stage === 'writing') live.send({ t: 'write', order }); else if (s.clue?.stage === 'sending') live.send({ t: 'send', order }); });
   const MOST_PICTURES = 4;
   let draft = { seq: null, text: '', files: [], sending: 0, last: 0 };
   async function addPictures(list) {
@@ -129,6 +131,11 @@ export async function play(app, code) {
     // A new answer starts empty once the last one didn't make it
     if (mine?.share !== undefined && draft.last !== mine.n) Object.assign(draft, { text: '', files: [], last: mine.n });
     const done = mine?.share > 0 ? 'You got points!' : x.stage === 'answer' ? 'Answers are in' : x.blocked?.includes(s.settings.teams ? me.team : me.id) ? 'You’re blocked on this one' : '';
+    if (x.reply === 'order') {
+      const change = mine && mine.share === undefined;
+      return sorter.update({ seq: x.seq, items: x.items, mine: mine?.order, open: x.stage === 'sending', off: Boolean(done), done: Boolean(done), live: false, title: done || (change ? 'Sent!' : 'Put these in order'), button: done ? '' : change ? 'Send again' : 'Send my order',
+        note: done ? '' : !x.items ? 'The list comes up when the host says go.' : x.stage !== 'sending' ? 'The host isn’t taking answers now.' : change ? 'Sending again replaces it, with the new time.' : mine ? 'That one is marked. You can try again.' : 'Drag them, first to last. The others can’t see it until it’s marked.' });
+    }
     reply.set({ seq: x.seq, kind: x.reply, open: x.stage === 'sending', done, mine: mine && { n: mine.n, share: mine.share }, files: [...draft.files], sending: draft.sending, others: x.sentBy.length });
   }
   const takesPictures = () => s?.clue?.reply === 'image' && s.clue.stage === 'sending' && !document.querySelector('dialog[open]');
@@ -195,7 +202,7 @@ export async function play(app, code) {
   const scores = makeScores();
   const results = makeResults();
   const stage = h('div.stage');
-  const side = h('aside.side.player-side', {}, buzzer, final.el, reply.el, sent.el, hand.el, sheets.el, scores.el);
+  const side = h('aside.side.player-side', {}, buzzer, final.el, reply.el, sorter.el, sent.el, hand.el, sheets.el, scores.el);
   const table = h('main.table', {}, stage, side);
   let laid;
   const news = makeNews();
@@ -217,10 +224,14 @@ export async function play(app, code) {
       const mine = inFinal && s.final.sheets[s.settings.teams ? s.players.find((p) => p.id === s.you).team : s.you];
       final.el.hidden = !mine || x.stage === 'loading';
       if (mine) final.set(x.stage === 'wager' ? { stage: 'wager', most: s.final.most, wager: mine.wager } : { seq: x.seq, locked: x.stage !== 'writing', ...(x.stage === 'writing' ? { answer: s.settings.teams ? undefined : '' } : { answer: mine.answer }) });
-      const sends = Boolean(x?.reply);
-      reply.el.hidden = !sends || x.stage === 'loading';
+      const sends = Boolean(x?.reply) && !inFinal;
+      const sorts = x?.reply === 'order';
+      reply.el.hidden = !sends || sorts || x.stage === 'loading';
+      if (!sorts || x.stage === 'loading' || (inFinal && (!mine || x.stage === 'wager' || mine.share !== undefined))) { sorter.update(null); if (inFinal && sorts && x.stage !== 'wager') final.el.hidden = true; }
+      else if (inFinal) { final.el.hidden = true; sorter.update({ seq: x.seq, items: x.items, mine: mine.order, live: true, open: true, off: x.stage !== 'writing', title: 'Your order', button: x.stage === 'writing' && !mine.order ? 'This is my order' : '',
+        note: x.stage !== 'writing' ? (mine.order ? 'Answers are in.' : 'Time’s up. You didn’t send an order.') : !x.items ? 'The list comes up with the question.' : mine.order ? 'It’s sent each time you move something. The others can’t see it.' : 'Drag them, first to last.' }); }
       sent.el.hidden = !sends;
-      if (sends) { showReply(x); sent.set(sentRows(s, true)); }
+      if (sends && x.stage !== 'loading') { showReply(x); sent.set(sentRows(s, true)); }
       buzzer.hidden = Boolean(inFinal) || sends;
       hand.el.hidden = Boolean(inFinal);
       hand.set({ hand: s.hand, cards: s.cards, choices: choices(), clueUp: Boolean(x) && !x.kind && x.stage !== 'answer' });

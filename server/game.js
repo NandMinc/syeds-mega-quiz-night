@@ -1,6 +1,6 @@
 // The rules of a game, as plain functions on one plain object: no sockets, no timers, no clock (rooms.js has those).
 // Whoever answers and scores is a "contestant": a team when teams are on, or else a player.
-import { emptySlide, isEmptySlide, isPlayable, mediaOf, REPLIES, roundName, slidesOf, slideWords } from '../shared/board.js';
+import { compareOrder, emptySlide, isEmptySlide, isPlayable, itemsOf, mediaOf, REPLIES, roundName, slidesOf, slideWords } from '../shared/board.js';
 import { EFFECTS, isUsable, needsClue, needsTarget } from '../shared/cards.js';
 import { atStep, startOf, stepsOf } from '../shared/free.js';
 import { problem } from './problem.js';
@@ -151,7 +151,9 @@ export function pick(game, c, r) {
   if (!clue) throw problem("That clue doesn't exist.");
   if (game.used.includes(key(c, r))) throw problem('That one has been played.', 409);
   if (!isPlayable(clue)) throw problem('That clue has no question.', 409);
-  put(game, { c, r, value: clue.value, ...(clue.reply && { reply: clue.reply, sent: [] }) });
+  const reply = clue.reply === 'order' && itemsOf(clue).length < 2 ? '' : clue.reply;
+  put(game, { c, r, value: clue.value, ...(reply && { reply, sent: [] }) });
+  if (reply === 'order') mix(game);
 }
 const current = (game, ...stages) => {
   if (!game.clue) throw problem('No clue is open.', 409);
@@ -181,6 +183,18 @@ function nextIs(game) {
   if (step === undefined) return (game.clue.n ?? 0) + 1 < slides(game).length ? 'slide' : null;
   const { objs } = slideOf(game);
   return objs.some((o) => o.play === step && o.step < step) && !objs.some((o) => o.step === step || o.until === step || o.paras?.some((p) => p.step === step)) ? 'play' : 'part';
+}
+/** The things to sort, in a new order. What players get to see is numbered by that, so the numbers say nothing. */
+function mix(game, random = Math.random) {
+  const mixed = itemsOf(source(game)).map((_, i) => i);
+  for (let i = mixed.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [mixed[i], mixed[j]] = [mixed[j], mixed[i]]; }
+  if (mixed.every((x, i) => x === i)) mixed.push(mixed.shift());
+  game.clue.mixed = mixed;
+}
+const rightOrder = ({ clue }) => clue.mixed.map((_, i) => clue.mixed.indexOf(i));
+function cleanOrder({ clue }, order) {
+  if (!Array.isArray(order) || order.length !== clue.mixed.length || !clue.mixed.every((_, i) => order.includes(i))) throw problem('Put everything in order first.');
+  return [...order];
 }
 const MOVING = ['question', 'open', 'sending', 'answer', 'info', 'writing', 'locked']; // when the host can go through the slides
 
@@ -224,8 +238,11 @@ export function closeBuzzers(game) { Object.assign(current(game, 'open', 'sendin
 export function setReply(game, kind) {
   const clue = current(game, 'question');
   if (clue.kind || !Object.hasOwn(REPLIES, kind) || clue.sent?.length || clue.out.length) throw problem("That can't be changed any more.", 409);
+  if (kind === 'order' && itemsOf(source(game)).length < 2) throw problem('This question has nothing to put in order.', 409);
   delete clue.sentFrom;
+  delete clue.mixed;
   if (kind) Object.assign(clue, { reply: kind, sent: [] }); else { delete clue.reply; delete clue.sent; }
+  if (kind === 'order') mix(game);
 }
 /** Whether this player can send something in now. Once theirs has won points, that's it. */
 export function canSend(game, player) {
@@ -234,16 +251,17 @@ export function canSend(game, player) {
   return clue?.stage === 'sending' && id !== null && !isOut(game, id) && !clue.sent.some((x) => x.contestant === id && x.share > 0) && clue.sent.filter((x) => x.contestant === id).length < 20;
 }
 /** Sending again takes the place of what the host hasn't marked yet. */
-export function sendIn(game, player, { text, files }, at) {
+export function sendIn(game, player, { text, files, order }, at) {
   if (!canSend(game, player)) throw problem("You can't send anything now.", 409);
   const { clue } = game;
-  const said = String(text ?? '').trim().slice(0, LIMITS.reply);
+  const sorted = clue.reply === 'order' ? cleanOrder(game, order) : undefined;
+  const said = sorted ? '' : String(text ?? '').trim().slice(0, LIMITS.reply);
   if (files.length > (clue.reply === 'image' ? LIMITS.pictures : 0)) throw problem(clue.reply === 'image' ? `The most is ${LIMITS.pictures} pictures.` : 'This question takes only text.');
-  if (!said && !files.length) throw problem('Write or add something first.');
+  if (!said && !files.length && !sorted) throw problem('Write or add something first.');
   const contestant = contestantOf(game, player);
   clue.sent = clue.sent.filter((x) => x.contestant !== contestant || x.share !== undefined);
   clue.sentCount = (clue.sentCount ?? 0) + 1;
-  clue.sent.push({ n: clue.sentCount, contestant, player: player.id, text: said, files, ms: Math.max(0, Math.round(at - clue.sentFrom)) });
+  clue.sent.push({ n: clue.sentCount, contestant, player: player.id, text: said, files, ...(sorted && { order: sorted }), ms: Math.max(0, Math.round(at - clue.sentFrom)) });
 }
 /** `share` of the points: 1, 0.5 (second place, or half right), 0, -0.5 or -1. Marking again corrects it. */
 export function markSent(game, n, share) {
@@ -339,7 +357,9 @@ export function startFinal(game) {
   if (!game.board.final || !isPlayable(game.board.final)) throw problem('This board has no final question.', 409);
   if (Object.keys(game.final?.marks ?? {}).length) throw problem('The final question has been played.', 409);
   game.final = { wagers: {}, answers: {}, marks: {} };
-  put(game, { kind: 'final', stage: 'wager' });
+  const sorts = game.board.final.reply === 'order' && itemsOf(game.board.final).length > 1;
+  put(game, { kind: 'final', stage: 'wager', ...(sorts && { reply: 'order' }) });
+  if (sorts) mix(game);
 }
 const mostWager = (game, id) => Math.max(game.board.final.cap, game.scores[id] ?? 0);
 const finalist = (game, player) => { const id = contestantOf(game, player); if (id === null || game.clue?.kind !== 'final') throw problem("There's no final question right now.", 409); return id; };
@@ -353,7 +373,7 @@ export function finalQuestion(game) { current(game, 'wager').stage = 'loading'; 
 export function write(game, player, text) {
   const id = finalist(game, player);
   current(game, 'writing');
-  game.final.answers[id] = String(text ?? '').slice(0, LIMITS.answer);
+  game.final.answers[id] = game.clue.mixed ? cleanOrder(game, text) : String(text ?? '').slice(0, LIMITS.answer);
 }
 export function lockFinal(game, locked) {
   const clue = current(game, 'writing', 'locked');
@@ -367,6 +387,29 @@ export function mark(game, id, share) {
   const points = Math.round((game.final.wagers[id] ?? 0) * share);
   addScore(game, id, points - (game.final.marks[id]?.points ?? 0));
   game.final.marks[id] = { share, points };
+}
+
+const PLACES = [1, 0.5, 0, -0.5, -1];
+/**
+ * Marks everyone's order by how close it is. In the final: the closest wins their wager, second half, third nothing, fourth
+ * loses half, and the rest all of it. On a question: the closest gets full points and second half. A tie shares the better place.
+ */
+export function markByCloseness(game) {
+  const clue = current(game, 'sending', 'question', 'locked', 'answer');
+  if (!clue.mixed) throw problem("That can't be done right now.", 409);
+  const right = rightOrder(game);
+  const isFinal = clue.kind === 'final';
+  const last = isFinal ? contestants(game).map(({ id }) => ({ id, order: game.final.answers[id] })) : contestants(game).map(({ id }) => { const x = clue.sent.findLast((y) => y.contestant === id); return { id, n: x?.n, order: x?.order }; });
+  const close = last.filter((x) => x.order).map((x) => ({ ...x, ...compareOrder(x.order, right) }));
+  if (!close.length) throw problem('Nobody has sent an order yet.', 409);
+  const beats = (a, b) => a.off < b.off || (a.off === b.off && a.hits > b.hits);
+  for (const x of close) {
+    const place = close.filter((y) => beats(y, x)).length;
+    if (isFinal) mark(game, x.id, PLACES[place] ?? -1); else markSent(game, x.n, Math.max(0, PLACES[place] ?? 0));
+  }
+  if (isFinal) for (const x of last) if (!x.order) mark(game, x.id, PLACES[close.length] ?? -1);
+  if (!isFinal) game.turn = [...close].sort((a, b) => (beats(a, b) ? -1 : beats(b, a) ? 1 : a.n - b.n))[0].id;
+  say(game, 'Marked by who came closest');
 }
 
 // Gimmicks: game.hands is player → [{ card, left }], `left` null for a card that never runs out
@@ -471,8 +514,8 @@ function shown(game, wordless) {
 function finalView(game, host, me) {
   const { wagers, answers, marks } = game.final;
   return {
-    wagered: Object.keys(wagers), answered: Object.keys(answers).filter((id) => answers[id].trim()), most: me === null ? 0 : mostWager(game, me),
-    sheets: Object.fromEntries(contestants(game).filter((x) => host || x.id === me || marks[x.id]).map(({ id }) => [id, { wager: wagers[id] ?? null, answer: answers[id] ?? '', ...marks[id] }])),
+    wagered: Object.keys(wagers), answered: Object.keys(answers).filter((id) => Array.isArray(answers[id]) || answers[id].trim()), most: me === null ? 0 : mostWager(game, me),
+    sheets: Object.fromEntries(contestants(game).filter((x) => host || x.id === me || marks[x.id]).map(({ id }) => [id, { wager: wagers[id] ?? null, ...(Array.isArray(answers[id]) ? { answer: '', order: answers[id] } : { answer: answers[id] ?? '' }), ...marks[id] }])),
   };
 }
 /** The answer in words, for the host. An advanced slide often repeats the question, so only what's new on it counts. */
@@ -483,9 +526,19 @@ function crib(game) {
 }
 /** What was sent in: each to whoever sent it (or their team) and the host, and to everyone once it's marked or the answer is out. */
 function sentView(clue, host, me) {
-  if (!clue?.reply) return {};
+  if (!clue?.sent) return {};
   const open = host || clue.stage === 'answer';
   return { sent: clue.sent.filter((x) => open || x.contestant === me || x.share !== undefined), sentBy: [...new Set(clue.sent.map((x) => x.contestant))] };
+}
+/** The things to sort. Players get them when they can start: once it's opened, or in the final once its last slide is up. */
+function orderView(game, host) {
+  const { clue } = game;
+  if (!clue?.mixed) return {};
+  const items = itemsOf(source(game));
+  const started = clue.kind === 'final'
+    ? ['locked', 'answer'].includes(clue.stage) || (clue.stage === 'writing' && ((clue.n ?? 0) >= slides(game, 'question').length - 1 || Object.keys(game.final.answers).length > 0))
+    : clue.sentFrom !== undefined;
+  return { mixed: undefined, items: host || started ? clue.mixed.map((i, id) => ({ id, ...items[i] })) : null, ...((host || clue.stage === 'answer') && { right: rightOrder(game) }) };
 }
 export function view(game, { host = false, you = null, online = () => true } = {}) {
   const { clue, board } = game;
@@ -506,11 +559,11 @@ export function view(game, { host = false, you = null, online = () => true } = {
     has: { intro: Boolean(board.intro), final: Boolean(board.final && isPlayable(board.final)) },
     final: game.final && board.final ? finalView(game, host, player ? contestantOf(game, player) : null) : null,
     clue: clue && {
-      ...clue, category: clue.kind ? { intro: 'Before we start', final: board.final?.name || 'Final question' }[clue.kind] : grid(game)[clue.c].name, cap: clue.kind === 'final' ? board.final.cap : undefined, ...sentView(clue, host, player ? contestantOf(game, player) : null),
+      ...clue, category: clue.kind ? { intro: 'Before we start', final: board.final?.name || 'Final question' }[clue.kind] : grid(game)[clue.c].name, cap: clue.kind === 'final' ? board.final.cap : undefined, ...sentView(clue, host, player ? contestantOf(game, player) : null), ...orderView(game, host),
       slide: waiting ? null : shown(game, clue.stage === 'loading' && !host),
       // Pictures of the question's later slides, so they're there at once. Their names give nothing away
       preload: clue.side === 'question' && !waiting ? questionMedia(game).filter((m) => m.kind === 'image').map((m) => m.file) : [],
-      ...(host && { answers: slides(game, 'answer'), crib: crib(game), notes: slideOf(game).notes ?? '', next: waiting ? null : nextIs(game), n: clue.n ?? 0, count: slides(game).length }),
+      ...(host && { canSort: !clue.kind && itemsOf(source(game)).length > 1, answers: slides(game, 'answer'), crib: crib(game), notes: slideOf(game).notes ?? '', next: waiting ? null : nextIs(game), n: clue.n ?? 0, count: slides(game).length }),
     },
   };
 }

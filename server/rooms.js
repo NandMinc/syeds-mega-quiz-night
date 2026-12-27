@@ -126,6 +126,7 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
     lockFinal: (room, m) => rules.lockFinal(room.game, m.locked === true),
     reply: (room, m) => rules.setReply(room.game, m.kind),
     markSent: (room, m) => rules.markSent(room.game, m.n, m.share),
+    markByCloseness: (room) => rules.markByCloseness(room.game),
     mark: (room, m) => rules.mark(room.game, m.id, m.share),
     give: (room, m) => rules.give(room.game, m.id, m.share),
     call: (room, m) => rules.callOn(room.game, m.player, now()),
@@ -165,9 +166,9 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
   }
 
   /** Only pictures this player uploaded for this very question. */
-  function sendIn(room, player, { text, files = [] }) {
+  function sendIn(room, player, { text, files = [], order }) {
     if (!Array.isArray(files) || files.some((x) => { const p = room.pictures.get(x); return p?.player !== player.id || p.seq !== room.game.clue?.seq; })) throw problem('Add your pictures again.');
-    rules.sendIn(room.game, player, { text, files: [...new Set(files)] }, now());
+    rules.sendIn(room.game, player, { text, files: [...new Set(files)], order }, now());
   }
 
   function receive(room, page, m) {
@@ -199,7 +200,7 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
     if (m.t === 'buzz') return press(room, page, m.at);
     if (m.t === 'rename') rules.rename(room.game, player, m.name);
     else if (m.t === 'wager') rules.wager(room.game, player, m.n);
-    else if (m.t === 'write') rules.write(room.game, player, m.text);
+    else if (m.t === 'write') rules.write(room.game, player, m.order ?? m.text);
     else if (m.t === 'send') sendIn(room, player, m);
     else if (m.t === 'choose') rules.chooseCard(room.game, player, m.card);
     else if (m.t === 'card') rules.useCard(room.game, player, m.card, m.target ?? null);

@@ -5,6 +5,7 @@
 // card   = an item or class the maker made up (cards.js)
 // clue   = { value, question: slide, answer: slide, more?: { question: [slide], answer: [slide] } }   (`more`: the slides after the first)
 // clue.reply = 'text' or 'image' (pictures and text): everyone sends an answer in. Without it, they buzz.
+//               'order': they put clue.items = [{ name, file }] in order. The list is in the right order. Also on `final`.
 // slide  = { layout, text, media }, or one from the advanced editor (free.js)
 // media  = null | { kind: 'image' | 'audio' | 'video', file } | { kind: 'youtube', id, start, end, sound? }   (`sound`: a video that's only heard, uploaded ones too. `wait` on any but an image: the host starts it)
 //
@@ -13,7 +14,7 @@
 import { cleanCards } from './cards.js';
 import { cleanFree, freeWords, isEmptyFree, MOST } from './free.js';
 
-export const LIMITS = { title: 80, category: 60, text: 600, categories: 8, rows: 8, value: 100_000, rounds: 4, cap: 1_000_000 };
+export const LIMITS = { title: 80, category: 60, text: 600, categories: 8, rows: 8, value: 100_000, rounds: 4, cap: 1_000_000, items: 15, item: 60 };
 
 /** The slide layouts, and the media each can hold. */
 export const LAYOUTS = {
@@ -25,7 +26,11 @@ export const LAYOUTS = {
 };
 
 /** How players can answer a question. '' is the usual way, and isn't written down. */
-export const REPLIES = { '': 'Buzzers', text: 'Send in text', image: 'Send in pictures or text' };
+export const REPLIES = { '': 'Buzzers', text: 'Send in text', image: 'Send in pictures or text', order: 'Put things in order' };
+/** The things to sort that are filled in. It takes at least two to be a question. */
+export const itemsOf = (clue) => (clue.items ?? []).filter((x) => x.name.trim() || x.file);
+/** How close an order is: things in the right place, and how many places they're off in all. */
+export const compareOrder = (order, right) => ({ hits: order.filter((x, i) => right[i] === x).length, off: order.reduce((sum, x, i) => sum + Math.abs(i - right.indexOf(x)), 0) });
 
 export const emptySlide = () => ({ layout: 'text', text: '', media: null });
 export const emptyClue = (value) => ({ value, question: emptySlide(), answer: emptySlide() });
@@ -99,6 +104,15 @@ function cleanMore(more) {
   });
   return sides.some(([, slides]) => slides.length) ? { more: Object.fromEntries(sides) } : {};
 }
+function cleanReply({ reply, items }, kinds) {
+  if (!reply || !kinds.includes(reply)) return {};
+  if (reply !== 'order') return { reply };
+  if (!Array.isArray(items) || items.length > LIMITS.items) throw wrong(`There are at most ${LIMITS.items} things to put in order.`);
+  return { reply, items: items.map((x) => {
+    if (!isObject(x) || (x.file && !FILE.test(x.file))) throw wrong('Something to put in order is broken.');
+    return { name: text(x.name, LIMITS.item, 'A name'), file: x.file || null };
+  }) };
+}
 function cleanMedia(given, kinds) {
   const media = isObject(given) ? fitMedia(given, kinds) : null;
   if (!media) return null;
@@ -126,7 +140,7 @@ export function cleanBoard(board) {
 }
 function cleanFinal(final) {
   if (!isObject(final) || !Number.isInteger(final.cap) || final.cap < 0 || final.cap > LIMITS.cap) throw wrong(`The most anyone may wager is a whole number up to ${LIMITS.cap}.`);
-  return { name: text(final.name, LIMITS.category, 'The final round’s name'), cap: final.cap, question: cleanSlide(final.question), answer: cleanSlide(final.answer), ...cleanMore(final.more) };
+  return { name: text(final.name, LIMITS.category, 'The final round’s name'), cap: final.cap, question: cleanSlide(final.question), answer: cleanSlide(final.answer), ...cleanMore(final.more), ...cleanReply(final, ['order']) };
 }
 function cleanRound(round) {
   if (!isObject(round) || round.type !== 'grid' || !Array.isArray(round.categories)) throw wrong("That isn't a board.");
@@ -143,7 +157,7 @@ function cleanRound(round) {
           name: text(category.name, LIMITS.category, 'A category name'),
           clues: category.clues.map((clue) => {
             if (!isObject(clue) || !Number.isInteger(clue.value) || clue.value < 0 || clue.value > LIMITS.value) throw wrong(`Points are whole numbers from 0 to ${LIMITS.value}.`);
-            return { value: clue.value, question: cleanSlide(clue.question), answer: cleanSlide(clue.answer), ...cleanMore(clue.more), ...(clue.reply && Object.hasOwn(REPLIES, clue.reply) ? { reply: clue.reply } : {}) };
+            return { value: clue.value, question: cleanSlide(clue.question), answer: cleanSlide(clue.answer), ...cleanMore(clue.more), ...cleanReply(clue, Object.keys(REPLIES)) };
           }),
         };
       }),
