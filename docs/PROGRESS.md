@@ -8,7 +8,7 @@
 
 ## Next
 1. A real game night, then fix what annoyed people
-3. Ideas: share a board with another maker, a screen-only view for a TV
+2. Ideas: share a board with another maker, a screen-only view for a TV
 
 ## Gotchas
 - Pages rebuild a part only when its data changed (`region` in `site/lib/dom.js`). Rebuilding always would swallow clicks.
