@@ -1,4 +1,5 @@
 // A player's page: pick a name, wait in the lobby, then watch and buzz.
+import { LIMITS } from '/shared/board.js';
 import { isUsable, needsClue, needsTarget } from '/shared/cards.js';
 import { api, ask, h, logo, pickOne, region, toast } from '../lib/dom.js';
 import { face, facePicker } from '../lib/face.js';
@@ -118,7 +119,7 @@ export async function play(app, code) {
       const input = h('input', { type: 'number', min: d.least, max: d.most, step: 1, required: true, inputMode: 'numeric', 'aria-label': 'Your wager', value: d.wager ?? '' });
       return h('form.panel', { onsubmit(event) { event.preventDefault(); live.send({ t: 'wager', n: Number(input.value) }); } }, h('h2', {}, d.daily ? 'Daily Double!' : 'Your wager'), h('p', {}, `From ${d.least} to ${d.most}. ${d.daily ? 'You answer this one alone. Right wins your wager, wrong loses it.' : 'The others can’t see it.'}`), input, h('button.button.primary.big', {}, d.wager === null ? 'Wager' : 'Change wager'), d.wager !== null && h('p', {}, `You wagered ${d.wager}.`));
     }
-    const text = h('textarea', { rows: 4, maxLength: 300, value: d.locked ? d.answer : drafts.get(d.seq) ?? d.answer, disabled: d.locked, 'aria-label': 'Your answer', placeholder: d.locked ? 'No answer' : 'Write your answer', oninput() { drafts.set(d.seq, this.value); clearTimeout(sending); sending = setTimeout(() => sendAnswer(this.value), 250); }, onchange() { clearTimeout(sending); sendAnswer(this.value); } });
+    const text = h('textarea', { rows: 4, maxLength: LIMITS.answer, value: d.locked ? d.answer : drafts.get(d.seq) ?? d.answer, disabled: d.locked, 'aria-label': 'Your answer', placeholder: d.locked ? 'No answer' : 'Write your answer', oninput() { drafts.set(d.seq, this.value); clearTimeout(sending); sending = setTimeout(() => sendAnswer(this.value), 250); }, onchange() { clearTimeout(sending); sendAnswer(this.value); } });
     return h('div.panel', {}, h('h2', {}, 'Your answer'), text, h('p', {}, d.locked ? 'Answers are in.' : 'It’s sent as you type. The others can’t see it.'));
   });
   const drafts = new Map(); // clue → what's typed, so a redraw doesn't lose it
@@ -152,7 +153,7 @@ export async function play(app, code) {
       h('h2', {}, change ? 'Sent!' : number ? 'Your number' : 'Your answer'), number && h('p', {}, d.kind === 'under' ? 'The closest wins, without going over.' : 'The closest wins.'),
       h('p', {}, !d.open ? 'You can send it when the host says go.' : change ? 'Sending again replaces it, with the new time.' : d.mine ? 'That one is marked. You can try again.' : 'The others can’t see it until it’s marked.'),
       number ? h('input', { type: 'text', inputMode: 'decimal', maxLength: 30, autocomplete: 'off', value: draft.text, 'data-keep': 'reply', 'aria-label': 'Your number', placeholder: 'For example 1200', oninput() { draft.text = this.value; } })
-        : h('textarea', { rows: 3, maxLength: 500, value: draft.text, 'data-keep': 'reply', 'aria-label': 'Your answer', placeholder: d.kind === 'image' ? 'Anything to say with it?' : 'Write your answer', oninput() { draft.text = this.value; } }),
+        : h('textarea', { rows: 3, maxLength: LIMITS.answer, value: draft.text, 'data-keep': 'reply', 'aria-label': 'Your answer', placeholder: d.kind === 'image' ? 'Anything to say with it?' : 'Write your answer', oninput() { draft.text = this.value; } }),
       pictures, h('button.button.primary.big', { disabled: !d.open || d.sending > 0, 'data-keep': 'send' }, change ? 'Send again' : 'Send'), d.others > 0 && h('small', {}, `${d.others} sent so far`));
   });
   function showReply(x) {

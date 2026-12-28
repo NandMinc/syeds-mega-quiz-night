@@ -17,6 +17,7 @@ const MAX_BOARDS = 200;
 const MAX_BOARD = 4e6;
 const MAX_DECK = 300e6; // a Google Slides file, which only passes through
 const MAX_MEMBERS = 100; // if the invite link gets around, the uploads still can't fill the disk
+const MAX_MESSAGE = 16_384; // bytes, with room for the longest answer in any alphabet: past this the connection drops
 const SHARED = new Set(['/shared/board.js', '/shared/cards.js', '/shared/free.js']); // the only files outside site/ that pages may load
 const files = new Map(); // path → { stamp, body, tag }
 
@@ -245,7 +246,7 @@ export function createApp({ config, store, media, rooms }) {
     }
   });
 
-  const sockets = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false });
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE, perMessageDeflate: false });
   server.on('upgrade', (request, raw, head) => {
     raw.on('error', () => raw.destroy());
     const url = new URL(request.url, config.origin);

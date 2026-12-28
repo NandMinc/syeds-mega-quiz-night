@@ -129,7 +129,7 @@ it('wagers and written answers stay secret until they are marked', () => {
   assert.throws(() => g.wager(game, b, 1));
   g.write(game, a, 'alpha answer');
   g.write(game, b, 'x'.repeat(5000));
-  assert.equal(game.final.answers[b.id].length, 300);
+  assert.equal(game.final.answers[b.id].length, g.LIMITS.answer);
   assert.doesNotMatch(seen(game, b), /alpha answer/);
   assert.throws(() => g.mark(game, a.id, 1));
   g.lockFinal(game, true);

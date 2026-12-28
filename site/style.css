@@ -64,7 +64,7 @@ input:is([type=text], [type=number], [type=url]), textarea, select { width: 100%
 input:focus, textarea:focus, select:focus { border-color: var(--focus); outline: 2px solid #7a62ff55; outline-offset: 0; }
 input:is([type=text], [type=number], [type=url]), select { min-height: 3rem; } select.theme, .person select { min-height: 0; }
 ::placeholder { color: light-dark(#7a7096, #a095c4); opacity: 1; }
-textarea { resize: vertical; display: block; }
+textarea { resize: vertical; display: block; } :is(.reply, .final, .fields) textarea { field-sizing: content; min-height: 6.5rem; max-height: 50vh; } /* grows with a long list */
 .field { display: grid; gap: .5rem; } .field > span { font-weight: 700; } .field.short { width: 9.5rem; font-size: var(--small); }
 
 /* Top bar */
@@ -155,11 +155,11 @@ dialog { border: 0; border-radius: var(--round-l); padding: 0; color: var(--text
 .spot span { position: absolute; bottom: calc(100% + 8px); left: 50%; translate: -50%; padding: .1rem .5rem; border-radius: var(--round-s); white-space: nowrap; font: 700 var(--small)/1.4 var(--body); color: var(--ink); background: var(--tile); box-shadow: 0 0 0 2px var(--ink); } .spot.below span { top: calc(100% + 8px); bottom: auto; } .spot.from-left span { left: 0; translate: 0; } .spot.from-right span { left: auto; right: 0; translate: 0; }
 .spot.tried { opacity: .55; } .spot.right { border-color: var(--green); } .spot.right span { background: var(--green); } .zoom { justify-self: center; }
 .slide { height: 100%; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); gap: 2.5cqh; padding: 4cqh 4cqw; }
-.slide-text { align-self: center; justify-self: center; max-height: 100%; overflow: auto; text-align: center; text-wrap: balance; white-space: pre-wrap; overflow-wrap: anywhere; font-weight: 700; line-height: 1.22; }
-.slide-text[data-size=xl] { font: 400 8cqw/1.08 var(--display); } .slide-text[data-size=l] { font-size: 5.2cqw; } .slide-text[data-size=m] { font-size: 3.8cqw; } .slide-text[data-size=s] { font-size: 2.7cqw; text-align: left; text-wrap: pretty; }
+.slide-text { align-self: center; justify-self: center; max-height: 100%; overflow: auto; text-align: center; text-wrap: balance; white-space: pre-wrap; overflow-wrap: anywhere; font-weight: 700; line-height: 1.22; column-gap: 4cqw; }
+.slide-text[data-size=xl] { font: 400 8cqw/1.08 var(--display); } .slide-text[data-size=l] { font-size: 5.2cqw; } .slide-text[data-size=m] { font-size: 3.8cqw; } .slide-text[data-size=s] { font-size: 2.7cqw; text-align: left; text-wrap: pretty; } .slide-text[data-size=xs] { font-size: 1.9cqw; text-align: left; text-wrap: pretty; }
 .slide-media { min-width: 0; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); } .slide-media img { width: 100%; height: 100%; object-fit: contain; border-radius: var(--round); }
 .slide:is(.layout-image, .layout-video, .layout-audio):not(.no-text):not(.no-media) { grid-template-rows: minmax(0, 1fr) auto; } .slide:is(.layout-image, .layout-video, .layout-audio):not(.no-media) .slide-text { font: 700 3.6cqw/1.2 var(--body); max-height: 30cqh; }
-.layout-split:not(.no-text):not(.no-media) { grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); gap: 4cqw; } .layout-split .slide-media { order: 2; } .layout-split:not(.no-media) .slide-text[data-size=xl] { font-size: 6cqw; } .layout-split:not(.no-media) .slide-text[data-size=l] { font-size: 4cqw; } .layout-split:not(.no-media) .slide-text[data-size=m] { font-size: 3cqw; } .layout-split:not(.no-media) .slide-text[data-size=s] { font-size: 2.2cqw; }
+.layout-split:not(.no-text):not(.no-media) { grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); gap: 4cqw; } .layout-split .slide-media { order: 2; } .layout-split:not(.no-media) .slide-text[data-size=xl] { font-size: 6cqw; } .layout-split:not(.no-media) .slide-text[data-size=l] { font-size: 4cqw; } .layout-split:not(.no-media) .slide-text[data-size=m] { font-size: 3cqw; } .layout-split:not(.no-media) .slide-text[data-size=s] { font-size: 2.2cqw; } .layout-split:not(.no-media) .slide-text[data-size=xs] { font-size: 1.7cqw; }
 .slide.no-text .slide-text { display: none; }
 .av { position: relative; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); } .av video, .av iframe { width: 100%; height: 100%; border: 0; border-radius: var(--round); background: #000; } .av.follows iframe { pointer-events: none; } .av.needs-tap iframe { pointer-events: auto; outline: 4px solid var(--gold); }
 .av audio { align-self: end; justify-self: center; width: min(28rem, 90%); grid-area: 1 / 1; }
