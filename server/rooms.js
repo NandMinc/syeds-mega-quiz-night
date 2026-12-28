@@ -152,6 +152,10 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
     roll: (room, m) => rules.roll(room.game, m.from, m.to),
     drawPlayer: (room) => rules.drawPlayer(room.game),
     timer: (room, m) => rules.setTimer(room.game, m.seconds ?? null, soon()),
+    wagerRules: (room, m) => rules.wagerRules(room.game, m.changes),
+    setWager: (room, m) => rules.setWager(room.game, m.id ?? null, m.n ?? null),
+    barWager: (room, m) => rules.barWager(room.game, m.id, m.barred === true),
+    setWorth: (room, m) => rules.setWorth(room.game, m.points ?? null),
     dailyFor: (room, m) => rules.dailyFor(room.game, m.id),
     dailyWager: (room, m) => rules.dailyWager(room.game, null, m.n),
     dailyGo: (room) => { rules.dailyGo(room.game); load(room); },
@@ -172,7 +176,7 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
     turn: (room, m) => rules.setTurn(room.game, m.id ?? null),
     media: (room, m) => rules.setMedia(room.game, m.action, m.action === 'pause' ? now() : soon(), m.pos),
   };
-  const keepsPresses = new Set(['noFace', 'settings', 'timer', 'renameTeam', 'score', 'turn', 'media', 'next', 'back', 'give', 'giveCard', 'flip', 'roll', 'drawPlayer']);
+  const keepsPresses = new Set(['noFace', 'settings', 'timer', 'renameTeam', 'score', 'setWager', 'turn', 'media', 'next', 'back', 'give', 'giveCard', 'flip', 'roll', 'drawPlayer']);
   function somebody(room, id) {
     const player = rules.playerById(room.game, id);
     if (!player) throw problem("They aren't in this game.");

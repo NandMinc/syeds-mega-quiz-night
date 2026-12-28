@@ -1,7 +1,7 @@
 // A player's page: pick a name, wait in the lobby, then watch and buzz.
 import { LIMITS } from '/shared/board.js';
 import { isUsable, needsClue, needsTarget } from '/shared/cards.js';
-import { api, ask, h, logo, pickOne, region, toast } from '../lib/dom.js';
+import { api, ask, h, logo, pickOne, region, score, toast } from '../lib/dom.js';
 import { face, facePicker } from '../lib/face.js';
 import { alarm, connect } from '../lib/live.js';
 import { boardData, connection, makeBoard, makeClue, makeNews, makeOptions, makeResults, makeScores, makeSent, makeSheets, mayPick, myId, myPick, nameOf, optionData, playerName, scoreData, sentRows, sheetRows, volumeControl } from '../lib/stage.js';
@@ -115,9 +115,10 @@ export async function play(app, code) {
   let sending;
   const sendAnswer = (text) => { if (s.clue?.stage === 'writing') live.send({ t: 'write', text }); }; // time may have run out while typing
   const final = region('section.final', (d) => {
+    if (d.stage === 'wager' && (d.open === false || (d.fixed && d.wager !== null))) return h('div.panel', {}, h('h2', {}, d.wager === null ? 'No wager' : `You wager ${score(d.wager)}`), h('p', {}, d.open === false ? 'The host decides your wager.' : 'It’s in, and can’t be changed.'));
     if (d.stage === 'wager') {
       const input = h('input', { type: 'number', min: d.least, max: d.most, step: 1, required: true, inputMode: 'numeric', 'aria-label': 'Your wager', value: d.wager ?? '' });
-      return h('form.panel', { onsubmit(event) { event.preventDefault(); live.send({ t: 'wager', n: Number(input.value) }); } }, h('h2', {}, d.daily ? 'Daily Double!' : 'Your wager'), h('p', {}, `From ${d.least} to ${d.most}. ${d.daily ? 'You answer this one alone. Right wins your wager, wrong loses it.' : 'The others can’t see it.'}`), input, h('button.button.primary.big', {}, d.wager === null ? 'Wager' : 'Change wager'), d.wager !== null && h('p', {}, `You wagered ${d.wager}.`));
+      return h('form.panel', { onsubmit(event) { event.preventDefault(); live.send({ t: 'wager', n: Number(input.value) }); } }, h('h2', {}, d.daily ? 'Daily Double!' : 'Your wager'), h('p', {}, `From ${score(d.least)} to ${score(d.most)}. ${d.fixed ? 'You can’t change it after. ' : ''}${d.safe ? 'A wrong answer costs nothing. ' : ''}${d.daily ? 'You answer this one alone. Right wins your wager, wrong loses it.' : 'The others can’t see it.'}`), input, h('button.button.primary.big', {}, d.wager === null ? 'Wager' : 'Change wager'), d.wager !== null && h('p', {}, `You wagered ${d.wager}.`));
     }
     const text = h('textarea', { rows: 4, maxLength: LIMITS.answer, value: d.locked ? d.answer : drafts.get(d.seq) ?? d.answer, disabled: d.locked, 'aria-label': 'Your answer', placeholder: d.locked ? 'No answer' : 'Write your answer', oninput() { drafts.set(d.seq, this.value); clearTimeout(sending); sending = setTimeout(() => sendAnswer(this.value), 250); }, onchange() { clearTimeout(sending); sendAnswer(this.value); } });
     return h('div.panel', {}, h('h2', {}, 'Your answer'), text, h('p', {}, d.locked ? 'Answers are in.' : 'It’s sent as you type. The others can’t see it.'));
@@ -282,7 +283,7 @@ export async function play(app, code) {
       const daily = x?.daily && x.stage === 'wager' && x.daily.contestant === myId(s);
       final.el.hidden = !daily && (!mine || x.stage === 'loading');
       if (daily) final.set({ stage: 'wager', daily: true, least: 1, most: x.daily.most, wager: x.daily.wager });
-      if (mine) final.set(x.stage === 'wager' ? { stage: 'wager', least: s.final.least, most: s.final.most, wager: mine.wager } : { seq: x.seq, locked: x.stage !== 'writing', ...(x.stage === 'writing' ? { answer: s.settings.teams ? undefined : '' } : { answer: mine.answer }) });
+      if (mine) final.set(x.stage === 'wager' ? { stage: 'wager', least: s.final.least, most: s.final.most, open: s.final.open, fixed: s.final.fixed, safe: s.final.safe, wager: mine.wager } : { seq: x.seq, locked: x.stage !== 'writing', ...(x.stage === 'writing' ? { answer: s.settings.teams ? undefined : '' } : { answer: mine.answer }) });
       const sends = Boolean(x?.reply) && !inFinal && !all;
       const sorts = x?.reply === 'order';
       reply.el.hidden = !sends || sorts || x.stage === 'loading';

@@ -1,10 +1,10 @@
 // The host's page: the lobby, then the board with the controls beside it.
-import { isEmptySlide, LISTS, NUMBERS, readNumber, REPLIES } from '/shared/board.js';
+import { isEmptySlide, LIMITS, LISTS, NUMBERS, readNumber, REPLIES, WAGERS } from '/shared/board.js';
 import { DEALS } from '/shared/cards.js';
 import { atStep } from '/shared/free.js';
 import { makeSheet } from '../lib/free.js';
 import { makeSlide } from '../lib/slide.js';
-import { ask, copy, h, logo, pickOne, region, toast } from '../lib/dom.js';
+import { ask, copy, h, logo, pickOne, region, score, toast } from '../lib/dom.js';
 import { face } from '../lib/face.js';
 import { connect } from '../lib/live.js';
 import { boardData, connection, contestants, makeBoard, makeClue, makeNews, makeOptions, makeResults, makeScores, makeSent, makeSheets, nameOf, optionData, orderList, playerName, scoreData, sentRows, sheetRows, sortedBy, stakeOf, volumeControl } from '../lib/stage.js';
@@ -131,6 +131,30 @@ export async function host(app, code) {
     if (n === null) toast('That isn’t a number.', true); else send('markNumbers', { target: n });
   }
   const clockButton = (d) => (d.timer ? button('Stop the countdown', 'T', '', () => send('timer', { seconds: null })) : button('Start a countdown', 'T', '', () => countdown(d.time)));
+  // Wagers in the final: the rules, and everyone's own
+  const askNumber = async (title, text, value, most) => { const n = await ask(title, { text, yes: 'Set', input: { type: 'number', min: 0, max: most, step: 1, value: value ?? '' } }); return n === null ? undefined : n.trim() === '' ? null : Number(n); };
+  async function changeWager(id, name, now) {
+    const n = await askNumber(id ? `${name}’s wager` : 'The same wager for everyone', 'Any number, whatever the limits are. Leave it empty for no wager.', now, LIMITS.cap);
+    if (n !== undefined) send('setWager', { id, n });
+  }
+  async function changeWorth() {
+    const n = await askNumber('What’s this one worth?', 'Points, the same for everyone. Leave it empty to play for the wagers.', s.clue.value, LIMITS.value);
+    if (n !== undefined) send('setWorth', { points: n });
+  }
+  const wagers = region('section.panel.wagers', ({ rules: step, rows }) => {
+    const change = (key, value) => send('wagerRules', { changes: { [key]: value } });
+    const number = (key, label) => h('label.field', {}, h('span', {}, label), h('input', { type: 'number', min: 0, max: LIMITS.cap, step: 1, value: step[key], 'data-keep': `wager ${key}`, onchange() { const n = Math.min(LIMITS.cap, Math.max(0, Math.round(Number(this.value) || 0))); this.value = n; change(key, n); } }));
+    const tick = (key, on, label, about, set) => h('label.switch', {}, h('input', { type: 'checkbox', checked: on, 'data-keep': `wager ${key}`, onchange() { change(key, set(this.checked)); } }), h('span.knob', { 'aria-hidden': 'true' }), h('span', {}, h('strong', {}, label), h('small', {}, about)));
+    return [h('h2', {}, 'Wager rules'),
+      h('label.field', {}, h('span', {}, 'Everyone may wager up to'), h('select', { 'data-keep': 'wager limit', onchange() { change('limit', this.value); } }, Object.entries(WAGERS).map(([value, name]) => h('option', { value, selected: value === step.limit }, name)))),
+      step.limit !== 'none' && h('div.wager-numbers', {}, ['cap', 'more'].includes(step.limit) && number('cap', 'The set amount'), number('least', 'At least')),
+      step.limit !== 'none' && tick('fixed', !step.fixed, 'Wagers can be changed', 'Off: the first one they send stays', (on) => !on),
+      tick('safe', !step.safe, 'Wrong answers lose the wager', 'Off: a wrong answer costs nothing', (on) => !on),
+      h('ul', {}, rows.map((x) => h('li', {}, h('span', {}, h('strong', {}, x.name), h('small', {}, `Has ${score(x.has)}. ${x.wager === null ? (x.barred ? 'Not wagering' : 'No wager yet') : `Wagers ${score(x.wager)}`}`)), h('div.row', {},
+        h('button.button.dark', { 'data-keep': `wager of ${x.id}`, 'aria-label': `Set ${x.name}’s wager`, onclick: () => changeWager(x.id, x.name, x.wager) }, x.wager === null ? 'Set' : 'Change'),
+        step.limit !== 'none' && h('button.button.dark', { 'data-keep': `bar ${x.id}`, 'aria-label': `${x.barred ? 'Let' : 'Don’t let'} ${x.name} wager`, onclick: () => send('barWager', { id: x.id, barred: !x.barred }) }, x.barred ? 'Let them' : 'Bar'))))),
+      h('button.button.dark', { 'data-keep': 'wager all', onclick: () => changeWager(null) }, 'Same wager for everyone')];
+  });
   const sheets = makeSheets((id, share) => send('mark', { id, share }));
   const controls = region('section.controls', (d) => {
     if (d.phase === 'board') {
@@ -157,8 +181,8 @@ export async function host(app, code) {
         h('button.link', { onclick: () => send('close', { played: false }) }, 'Picked by mistake? Put it back')];
     }
     if (stage === 'wager') {
-      return [h('h2', {}, 'Wagers'), h('p', {}, d.wager.limit === 'have' ? 'Everyone wagers up to all they have.' : `Everyone wagers up to ${d.wager.cap}${d.wager.limit === 'more' ? ', or all they have if that’s more' : ''}.`, d.wager.least > 0 && ` At least ${d.wager.least}.`), h('p.waiting', {}, `${d.wagered} of ${d.of} are in`),
-        d.nextPart && button(ONWARD[d.nextPart], ' ', 'go', async () => { if (d.wagered >= d.of || await ask('Not everyone has wagered', { text: 'Whoever hasn’t plays for nothing.', yes: 'Go on' })) send('onward'); }), clockButton(d), h('button.link', { onclick: () => send('close') }, 'Not yet, back to the board')];
+      return [h('h2', {}, 'Wagers'), h('p', {}, 'Players make their wagers now. You can change the rules, or anyone’s wager, below.'), h('p.waiting', {}, `${d.wagered} of ${d.of} are in`),
+        d.nextPart && button(ONWARD[d.nextPart], ' ', 'go', async () => { if (d.wagersMissing === 0 || await ask('Not everyone has wagered', { text: 'Whoever hasn’t plays for nothing.', yes: 'Go on' })) send('onward'); }), clockButton(d), h('button.link', { onclick: () => send('close') }, 'Not yet, back to the board')];
     }
     return [
       d.parts > 1 && h('small', {}, `Part ${d.part + 1} of ${d.parts} of the final`),
@@ -200,6 +224,8 @@ export async function host(app, code) {
         h('button.button.dark', { 'aria-label': `Another number: ${x.name}`, onclick: async () => { const n = await ask(`Points for ${x.name}`, { text: 'Any number. With a minus they lose them.', yes: 'Give', input: { type: 'number', step: 1, value: x.stake || 100 } }); if (n?.trim() && Number.isInteger(Number(n)) && Number(n)) send('give', { id: x.id, points: Number(n) }); } }, 'Other')))))),
       stage === 'question' && d.asks && !d.daily && !d.sent && !d.out && h('button.link', { onclick: async () => { const kind = await pickOne('How do they answer this one?', Object.entries(REPLIES).filter(([value]) => value !== (d.reply ?? d.after ?? (d.talk ? 'talk' : '')) && (!LISTS.includes(value) || d.canList)).map(([value, name]) => ({ value: value || 'buzz', name }))); if (kind) send('reply', { kind: kind === 'buzz' ? '' : kind }); } }, 'Have them answer another way'),
       d.asks && !d.daily && !d.reply && !d.talk && ['question', 'open'].includes(stage) && h('button.link', { onclick: async () => { const id = await pickOne('Who answers?', s.players.filter((p) => !s.settings.teams || p.team).map((p) => ({ value: p.id, name: p.name })), 'They answer now, without buzzing.'); if (id) send('call', { player: id }); } }, 'Let someone answer without buzzing'),
+      d.wagers && d.type === 'question' && !['loading', 'buzzed'].includes(stage) && h('button.link', { onclick: async () => { const id = await pickOne('Whose wager?', d.people.map((p) => ({ value: p.id, name: p.name, about: `Wagers ${score(p.stake)}` }))); if (id) { const p = d.people.find((x) => x.id === id); changeWager(id, p.name, p.stake); } } }, 'Change someone’s wager'),
+      d.kind === 'final' && d.type === 'question' && ['question', 'open', 'sending', 'writing', 'locked'].includes(stage) && !d.marked && !d.anyMarked && h('button.link', { onclick: changeWorth }, 'Change what it’s worth'),
       d.kind === 'final' && d.nextPart && !['answer', 'info', 'loading', 'buzzed'].includes(stage) && h('button.link', { onclick: async () => { if (await ask('Skip the rest of this part?', { yes: 'Skip' })) send('onward'); } }, 'Skip to the next part'),
       (d.kind === 'final' || (d.kind === 'cover' && d.hasIntro)) && h('button.link', { onclick: () => send('close') }, d.kind === 'cover' ? 'Skip the rules' : 'Back to the board'),
       !d.kind && stage !== 'answer' && h('button.link', { onclick: () => send('close', { played: false }) }, 'Picked by mistake? Put it back')];
@@ -243,18 +269,20 @@ export async function host(app, code) {
           allOut: Boolean(x) && s.players.length > 0 && contestants(s).every((y) => x.out.includes(y.id) || x.blocked?.includes(y.id)), turn: s.turn && nameOf(s, s.turn),
           rounds: s.rounds, round: s.round, nextRound: s.rounds[s.round + 1], hasIntro: s.has.intro, canFinal: s.has.final, begun: s.has.begun,
           kind: x?.kind, of: contestants(s).length, people: x ? contestants(s).map(({ id, name }) => ({ id, name, stake: stakeOf(s, id) })) : null,
-          ...(x?.kind === 'final' && { wagered: s.final.wagered.length, answered: s.final.answered.length, marked: Object.values(s.final.sheets).filter((y) => y.share !== undefined).length }),
+          ...(x?.kind === 'final' && { wagered: s.final.wagered.length, wagersMissing: contestants(s).filter((y) => !s.final.wagered.includes(y.id) && !s.final.barred.includes(y.id)).length, answered: s.final.answered.length, marked: Object.values(s.final.sheets).filter((y) => y.share !== undefined).length }),
           left: s.board.flatMap((c) => c.clues).filter((y) => !y.used && !y.empty).length,
         });
         board.set(boardData(s));
         put(stage, s.phase === 'clue' ? clue.el : board.el);
         clue.update(s);
+        const wagering = x?.stage === 'wager' && !x.daily;
+        if (wagering) wagers.set({ rules: x.wager, rows: contestants(s).map((y) => ({ id: y.id, name: y.name, has: s.scores[y.id] ?? 0, wager: s.final.sheets[y.id].wager, barred: s.final.barred.includes(y.id) })) });
         const marking = x?.kind === 'final' && !x.asks && ['locked', 'answer'].includes(x.stage);
         if (marking) sheets.set(sheetRows(s, true));
         if (x?.reply) sent.set(sentRows(s));
         const askRight = x?.reply === 'pick' && !x.options?.some((y) => y.right) && x.stage !== 'loading';
         options.set({ ...optionData(s, askRight ? 'Which one is right?' : 'Options'), mine: askRight });
-        put(side, controls.el, ...(x?.options ? [options.el] : []), ...(marking ? [sheets.el] : []), ...(x?.sent?.length ? [sent.el] : []), scores.el, more.el);
+        put(side, controls.el, ...(wagering ? [wagers.el] : []), ...(x?.options ? [options.el] : []), ...(marking ? [sheets.el] : []), ...(x?.sent?.length ? [sent.el] : []), scores.el, more.el);
       }
     }
     const layout = s.phase === 'lobby' ? 'lobby' : 'table';

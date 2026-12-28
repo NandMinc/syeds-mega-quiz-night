@@ -4,7 +4,7 @@
 //          (a category's `file`: a picture shown with its name, or instead of it)
 // final  = { name, steps: [step] }, played from first to last. Boards from before December 28, 2026 have another shape: readFinal
 // step   = { type: 'slides', question, more? }
-//        | { type: 'wager', least, cap, limit }   (`limit`: a key of WAGERS)
+//        | { type: 'wager', least, cap, limit, fixed?, safe? }   (`limit`: a key of WAGERS. `fixed`: a wager can't be changed. `safe`: a wrong answer doesn't lose it)
 //        | { type: 'question', name, worth: 'points' or 'wager', value, pays, ...as a clue }   (`pays`: percents of that, by place. The last goes for the rest)
 // card   = an item or class the maker made up (cards.js)
 // category = { name, clues: [clue], color? }   (`color`: 0 to 7, one of the site's, or '#rrggbb'. Without it, it goes by the category's place)
@@ -52,7 +52,7 @@ export function readNumber(text) {
   const n = /^[-+]?(\d+\.?\d*|\.\d+)$/.test(plain) ? Number(plain) : NaN;
   return Number.isFinite(n) && Math.abs(n) <= LIMITS.number ? n : null;
 }
-export const WAGERS = { more: 'A set amount, or all they have', cap: 'A set amount', have: 'All they have' };
+export const WAGERS = { more: 'A set amount, or all they have', cap: 'A set amount', have: 'All they have', any: 'As much as they like', none: 'Nothing: the host sets the wagers' };
 export const PAYS = [100, 50, 0, -50, -100];
 /** The things to sort or pick from that are filled in. It takes at least two to be a question. */
 export const itemsOf = (clue) => (clue.items ?? []).filter((x) => x.name.trim() || x.file);
@@ -196,11 +196,15 @@ function cleanFinal(given) {
   if (final.steps.length > LIMITS.steps) throw wrong(`A final has at most ${LIMITS.steps} steps.`);
   return { name: text(final.name, LIMITS.category, 'The final round’s name'), steps: final.steps.map(cleanStep) };
 }
+/** Also for the host, who can change these during a game. */
+export function cleanWager(step) {
+  if (!isObject(step) || !Object.hasOwn(WAGERS, step.limit)) throw wrong('A wager needs a limit.');
+  return { type: 'wager', least: whole(step.least, 0, LIMITS.cap, 'The least anyone may wager'), cap: whole(step.cap, 0, LIMITS.cap, 'The most anyone may wager'), limit: step.limit, ...(step.fixed === true ? { fixed: true } : {}), ...(step.safe === true ? { safe: true } : {}) };
+}
 function cleanStep(step) {
   if (!isObject(step)) throw wrong('A step of the final is broken.');
   if (step.type === 'wager') {
-    if (!Object.hasOwn(WAGERS, step.limit)) throw wrong('A wager needs a limit.');
-    return { type: 'wager', least: whole(step.least, 0, LIMITS.cap, 'The least anyone may wager'), cap: whole(step.cap, 0, LIMITS.cap, 'The most anyone may wager'), limit: step.limit };
+    return cleanWager(step);
   }
   const slides = { question: cleanSlide(step.question), answer: cleanSlide(step.answer), ...cleanMore(step.more) };
   if (step.type === 'slides') return { type: 'slides', ...slides };
