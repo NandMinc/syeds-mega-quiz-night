@@ -5,6 +5,7 @@ import { atStep } from '/shared/free.js';
 import { makeSheet } from '../lib/free.js';
 import { makeSlide } from '../lib/slide.js';
 import { ask, copy, h, logo, pickOne, region, toast } from '../lib/dom.js';
+import { face } from '../lib/face.js';
 import { connect } from '../lib/live.js';
 import { boardData, connection, contestants, makeBoard, makeClue, makeNews, makeOptions, makeResults, makeScores, makeSent, makeSheets, nameOf, optionData, orderList, playerName, scoreData, sentRows, sheetRows, sortedBy, stakeOf, volumeControl } from '../lib/stage.js';
 
@@ -33,7 +34,7 @@ export async function host(app, code) {
   const rules = (d) => [
     toggle('autoOpen', 'Open buzzers right away', 'Off: you open them, for example after reading aloud', d),
     toggle('penalty', 'Wrong answers lose points', 'Off: a wrong answer costs nothing', d)];
-  const person = (d) => (p) => h('li.person', { class: `hue-${d.settings.teams ? d.teams.find((t) => t.id === p.team)?.color : p.color} ${p.online ? '' : 'away'}` }, h('span', {}, p.name),
+  const person = (d) => (p) => h('li.person', { class: `hue-${d.settings.teams ? d.teams.find((t) => t.id === p.team)?.color : p.color} ${p.online ? '' : 'away'}` }, p.face ? h('button.face-off', { title: 'Take their picture off', 'aria-label': `Take ${p.name}’s picture off`, onclick: async () => { if (await ask(`Take ${p.name}’s picture off?`, { yes: 'Take it off' })) send('noFace', { player: p.id }); } }, face(p)) : face(p), h('span', {}, p.name),
     d.settings.teams && h('select', { 'aria-label': `${p.name}’s team`, onchange() { send('moveTo', { player: p.id, team: this.value }); } }, d.teams.map((t) => h('option', { value: t.id, selected: t.id === p.team }, t.name))),
     h('button.x', { title: `Remove ${p.name}`, 'aria-label': `Remove ${p.name}`, onclick: async () => { if (await ask(`Remove ${p.name}?`, { yes: 'Remove', danger: true })) send('kick', { player: p.id }); } }, '×'));
   const lobby = region('main.lobby', (d) => [

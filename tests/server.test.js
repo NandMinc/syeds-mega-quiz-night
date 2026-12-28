@@ -9,9 +9,11 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { WebSocket } from 'ws';
 import { createApp } from '../server/app.js';
 import { readConfig } from '../server/config.js';
+import * as rules from '../server/game.js';
 import { makeMedia, sniff } from '../server/media.js';
 import { makeRooms } from '../server/rooms.js';
 import { Store } from '../server/store.js';
+import { emptyBoard } from '../shared/board.js';
 
 const PNG = Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), Buffer.alloc(200, 7)]);
 let dir; let store; let media; let rooms; let server; let site; let config; let cookie; let other;
@@ -150,6 +152,58 @@ describe('pictures from players', () => {
     await bob.until((s) => s.clue.sent[0]?.files[0] === mine.file, 'the marked answer');
     assert.equal((await picture(keyOf('Ann'))).status, 409); // done with this one
     for (const p of [host, ann, bob]) p.ws.close();
+  });
+});
+describe('a player’s own picture', () => {
+  it('is seen by everyone, stays through a reload, and goes when they or the host take it off', async () => {
+    const code = await newGame();
+    const host = await page(code, { role: 'host', as: cookie });
+    const ann = await page(code, { name: 'Ann' });
+    const bob = await page(code, { name: 'Bob' });
+    const keyOf = (name) => `key-of-${name}-`.padEnd(30, 'x');
+    const send = async (key, body = PNG, origin = site) => { const r = await fetch(`${site}/api/games/${code}/face`, { method: 'POST', headers: { origin, ...(key && { 'x-player': key }) }, body }); return { status: r.status, ...(await r.json()) }; };
+    const faceOf = (s, p) => s.players.find((x) => x.id === p.state.you).face;
+    assert.equal((await send(null)).status, 403);
+    assert.equal((await send('someone-else-entirely-1234567'.padEnd(30, 'x'))).status, 403);
+    assert.equal((await send(keyOf('Ann'), PNG, 'https://elsewhere.example')).status, 403);
+    assert.equal((await send(keyOf('Ann'), Buffer.from('<svg onload="alert(1)">'.repeat(9)))).status, 415);
+    assert.equal((await send(keyOf('Ann'), Buffer.concat([Buffer.from('ID3'), Buffer.alloc(200)]))).status, 415);
+    assert.equal((await send(keyOf('Ann'), Buffer.alloc(2e6 + 1, 1))).status, 413);
+    const { status, file } = await send(keyOf('Ann'));
+    assert.equal(status, 201);
+    await bob.until((s) => faceOf(s, ann) === file, 'the picture');
+    await host.until((s) => faceOf(s, ann) === file);
+    assert.equal(faceOf(bob.state, bob), null);
+    assert.equal((await fetch(`${site}/media/${file}`)).status, 200);
+    ann.ws.close();
+    const again = await page(code, { name: 'Ann' });
+    assert.equal(faceOf(again.state, again), file);
+
+    bob.send('noFace', { player: again.state.you }); // only takes off their own
+    await sleep(100);
+    assert.equal(faceOf(bob.state, again), file);
+    host.send('noFace', { player: again.state.you });
+    await bob.until((s) => faceOf(s, again) === null, 'no picture');
+    await send(keyOf('Bob'));
+    await host.until((s) => faceOf(s, bob));
+    bob.send('noFace');
+    await host.until((s) => faceOf(s, bob) === null);
+
+    const tries = [];
+    for (let i = 0; i < 15; i++) tries.push((await send(keyOf('Bob'), PNG.subarray(0, 70))).status);
+    assert.deepEqual([tries[13], tries[14]], [201, 429]); // one before these
+    for (const p of [host, again, bob]) p.ws.close();
+  });
+  it('is kept as long as the game uses it', () => {
+    const store = new Store(':memory:');
+    const user = store.userBySession(store.signIn('x', 'x@example.com')).id;
+    const game = rules.newGame({ code: 'BCDF', host: user, board: emptyBoard('Test') });
+    const player = rules.addPlayer(game, 'secret', 'Ann');
+    rules.setFace(player, 'face-in-use.webp');
+    store.addMedia(user, 'face-in-use.webp', 10);
+    store.addMedia(user, 'face-replaced.webp', 10);
+    store.saveGame(game.code, game);
+    assert.deepEqual(store.unusedMedia(Date.now() + 1), ['face-replaced.webp']);
   });
 });
 describe('buzzing', () => {

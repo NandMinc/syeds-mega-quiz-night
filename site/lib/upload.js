@@ -13,12 +13,36 @@ export async function fromLink(text) {
   return { kind, file };
 }
 
+const openPicture = (blob) => createImageBitmap(blob).catch(() => { throw new Error('Your browser can’t open that picture. Try a screenshot, PNG or JPG.'); });
+async function post(path, key, body) {
+  const response = await fetch(path, { method: 'POST', headers: { 'X-Player': key }, body });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error ?? 'The picture didn’t get through.');
+  return result.file;
+}
+
+const FACE = 256; // pixels, wide and high
+const MAX_GIF = 2e6;
+/** A player's own picture: the middle square, small. A GIF that isn't too big stays as it is, so it keeps moving. */
+export async function shrinkFace(blob) {
+  const bitmap = await openPicture(blob);
+  if (blob.type === 'image/gif' && blob.size <= MAX_GIF) { bitmap.close(); return blob; }
+  const side = Math.min(bitmap.width, bitmap.height);
+  const canvas = Object.assign(document.createElement('canvas'), { width: FACE, height: FACE });
+  const pen = canvas.getContext('2d');
+  pen.imageSmoothingQuality = 'high';
+  pen.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, FACE, FACE);
+  bitmap.close();
+  return new Promise((done) => { canvas.toBlob(done, 'image/webp', 0.86); }); // a PNG where the browser can't make WebP
+}
+export const sendFace = (code, key, blob) => post(`/api/games/${code}/face`, key, blob);
+
 /**
  * A picture a player sends in, for a question that asks for one. It's redrawn smaller first, which is quicker and leaves out what a
  * photo says about where it was taken. Resolves to the file's name.
  */
 export async function sendPicture(code, key, blob) {
-  const bitmap = await createImageBitmap(blob).catch(() => { throw new Error('Your browser can’t open that picture. Try a screenshot, PNG or JPG.'); });
+  const bitmap = await openPicture(blob);
   const scale = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height));
   const canvas = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(bitmap.width * scale)), height: Math.max(1, Math.round(bitmap.height * scale)) });
   const pen = canvas.getContext('2d');
@@ -27,10 +51,7 @@ export async function sendPicture(code, key, blob) {
   pen.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
   const body = await new Promise((done) => { canvas.toBlob(done, 'image/jpeg', 0.86); });
-  const response = await fetch(`/api/games/${code}/picture`, { method: 'POST', headers: { 'X-Player': key }, body });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error ?? 'The picture didn’t get through.');
-  return result.file;
+  return post(`/api/games/${code}/picture`, key, body);
 }
 
 export const WAITS = [1, 2, 4, 8, 15, 20]; // seconds before each new try

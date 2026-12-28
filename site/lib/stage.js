@@ -1,6 +1,7 @@
 // What the host and the players both see: the board, the clue being played, and the scores.
 import { compareOrder } from '/shared/board.js';
 import { h, paint, region, score, themeSwitch, toast } from './dom.js';
+import { face } from './face.js';
 import { alarm } from './live.js';
 import { thing } from './order.js';
 import { getVolume, makeSlide, setVolume } from './slide.js';
@@ -117,7 +118,7 @@ export function makeClue(live, { onpick = null, canPick = () => true, onspot = n
     zoom.hidden = !onspot || !up || clue.after !== 'spot';
     if (zoom.hidden) setZoom(false);
   }
-  const ribbon = region('div.ribbon-place', (r) => r && h('div.ribbon', { class: r.kind }, h('strong', {}, r.text), r.more && h('span', {}, r.more)));
+  const ribbon = region('div.ribbon-place', (r) => r && h('div.ribbon', { class: r.kind }, r.who && face(r.who), h('strong', {}, r.text), r.more && h('span', {}, r.more)));
   const head = region('div.clue-head', (d) => [d.value !== null && h('span.clue-value', paint(d.hue), d.own ? `Your wager: ${d.value}` : String(d.value)), h('span.clue-category', {}, d.category || `Category ${d.c + 1}`), d.answer && h('span.clue-side', {}, 'Answer')]);
   const el = h('div.clue', {}, h('div.clue-top', {}, head.el, clock), h('div.slide-frame', {}, view, cover), zoom, ribbon.el);
   const uncover = alarm(live);
@@ -156,7 +157,8 @@ export function makeClue(live, { onpick = null, canPick = () => true, onspot = n
       const order = clue.order.slice(1, 4).map((p) => `${playerName(s, p.player)} +${((p.ms - clue.order[0].ms) / 1000).toFixed(2)}s`).join('   ');
       if (clue.stage === 'buzzed') {
         const team = s.settings.teams ? ` for ${nameOf(s, clue.buzz.contestant)}` : '';
-        ribbon.set({ kind: 'buzzed', text: clue.daily && clue.pick === undefined ? `Daily Double: ${nameOf(s, clue.buzz.contestant)} answers` : clue.pick !== undefined && clue.options ? `${playerName(s, clue.buzz.player)} picked ${optionName(clue.options[clue.pick])}` : `${playerName(s, clue.buzz.player)} buzzed${team}`, more: order });
+        const { name, face: file, color } = s.players.find((p) => p.id === clue.buzz.player) ?? {};
+        ribbon.set({ kind: 'buzzed', who: name && { name, face: file, color }, text: clue.daily && clue.pick === undefined ? `Daily Double: ${nameOf(s, clue.buzz.contestant)} answers` : clue.pick !== undefined && clue.options ? `${playerName(s, clue.buzz.player)} picked ${optionName(clue.options[clue.pick])}` : `${playerName(s, clue.buzz.player)} buzzed${team}`, more: order });
       } else if (clue.timeUp && clue.stage === 'question') ribbon.set({ kind: '', text: 'Time’s up', more: '' });
       else if (clue.target !== undefined && clue.stage === 'answer') ribbon.set({ kind: 'right', text: `The number was ${score(clue.target)}`, more: '' });
       else if (clue.result) {
@@ -171,16 +173,18 @@ export function makeClue(live, { onpick = null, canPick = () => true, onspot = n
 /** `onscore(contestant)` and `onturn(contestant)` are for the host. */
 export function makeScores({ onscore = null, onturn = null } = {}) {
   return region('ul.scores', ({ list, turn, buzz, out, mine, teams }) => list.map((x) => h('li.score', { class: [`hue-${x.color}`, x.online ? '' : 'away', buzz === x.id ? 'buzzing' : '', out.includes(x.id) ? 'out' : '', mine === x.id ? 'mine' : ''].join(' ') },
+    !teams && face(x),
     h('div.score-who', {},
       h('span.score-name', {}, x.name),
-      h('span.score-note', {}, [x.badges, turn === x.id && 'Picks next', out.includes(x.id) && 'Can’t buzz', !x.online && 'Away', teams && x.members.map((m) => m.name).join(', ')].filter(Boolean).join(' · '))),
+      h('span.score-note', {}, [x.badges, turn === x.id && 'Picks next', out.includes(x.id) && 'Can’t buzz', !x.online && 'Away', teams && x.members.map((m) => m.name).join(', ')].filter(Boolean).join(' · ')),
+      teams && x.members.some((m) => m.face) && h('span.faces', {}, x.members.map(face))),
     onscore ? h('button.score-points', { title: 'Change score', 'aria-label': `Change ${x.name}’s score, now ${x.score}`, onclick: () => onscore(x) }, score(x.score)) : h('span.score-points', {}, score(x.score)),
     onturn && turn !== x.id && h('button.score-turn', { title: `${x.name} picks next`, 'aria-label': `${x.name} picks next`, onclick: () => onturn(x) }, 'Next pick'))));
 }
 export function scoreData(s, you = null) {
   const me = s.players.find((p) => p.id === you);
   return {
-    list: contestants(s).map((x) => ({ id: x.id, name: x.name, color: x.color, online: x.online, score: s.scores[x.id] ?? 0, badges: (x.badges ?? []).join(', '), members: x.members?.map((m) => ({ name: m.name })) })).sort((a, b) => b.score - a.score),
+    list: contestants(s).map((x) => ({ id: x.id, name: x.name, color: x.color, online: x.online, face: x.face, score: s.scores[x.id] ?? 0, badges: (x.badges ?? []).join(', '), members: x.members?.map((m) => ({ name: m.name, face: m.face, color: m.color })) })).sort((a, b) => b.score - a.score),
     turn: s.turn, buzz: s.clue?.buzz?.contestant ?? null, out: [...(s.clue?.out ?? []), ...(s.clue?.blocked ?? [])], mine: me ? (s.settings.teams ? me.team : me.id) : null, teams: s.settings.teams,
   };
 }
@@ -231,7 +235,7 @@ export const makeResults = () => region('div.results', ({ list }) => {
   return [
     h('p.results-lead', {}, winners.length > 1 ? 'It’s a tie!' : 'Winner'),
     h('h1', {}, winners.map((x) => x.name).join(' & ') || 'Nobody played'),
-    h('ol.podium', {}, list.map((x) => h('li', { class: `hue-${x.color}` }, h('span.place', {}, String(list.filter((y) => y.score > x.score).length + 1)), h('span', {}, x.name), h('strong', {}, score(x.score))))),
+    h('ol.podium', {}, list.map((x) => h('li', { class: `hue-${x.color}` }, h('span.place', {}, String(list.filter((y) => y.score > x.score).length + 1)), x.members ? x.members.some((m) => m.face) && h('span.faces', {}, x.members.map(face)) : face(x), h('span.podium-name', {}, x.name), h('strong', {}, score(x.score))))),
   ];
 });
 

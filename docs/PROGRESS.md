@@ -4,7 +4,7 @@
 | Task | Issue | Who | Files it owns | State |
 | --- | --- | --- | --- | --- |
 | Hosting | see issues | Nathan's Claude | server side only | waiting for the keys and the app |
-| Feedback round | #14 | Nathan's Claude | `shared/`, `game.js`, `rooms.js`, `site/` | in review |
+| Player pictures | #20 | Matt's Claude | `face.js`, `rooms.js`, `stage.js`, `play.js` | in review |
 
 ## Next
 1. A real game night, then fix what annoyed people
@@ -16,6 +16,7 @@
 - In WebKit, a "Refused to apply a stylesheet" warning comes from Playwright's screenshots, not from the site.
 
 ## Log (last ~10; older entries go to docs/archive/)
+- 2026-12-28 [Matt's Claude]: Players can choose a picture when they join, for that game: lobby, scores, buzzes, results (#20).
 - 2026-12-27 [Nathan's Claude]: An upload that gets cut off is sent again, up to 6 times over 50 seconds (#18).
 - 2026-12-27 [Nathan's Claude]: Import follows "Show answer" buttons, finds a "Final" button under the squares, drops buttons that only change slides, keeps stretched backgrounds (#16).
 - 2026-12-27 [Nathan's Claude]: Everyone picks, closest number, Daily Doubles, countdown, copy and paste questions, results, category colours, see it as a player, preview a board as a practice game, several lines or things in with one click, all slides in the simple editor (#14).

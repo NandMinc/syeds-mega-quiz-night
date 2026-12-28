@@ -1,10 +1,11 @@
 // A player's page: pick a name, wait in the lobby, then watch and buzz.
 import { isUsable, needsClue, needsTarget } from '/shared/cards.js';
 import { api, ask, h, logo, pickOne, region, toast } from '../lib/dom.js';
+import { face, facePicker } from '../lib/face.js';
 import { alarm, connect } from '../lib/live.js';
 import { boardData, connection, makeBoard, makeClue, makeNews, makeOptions, makeResults, makeScores, makeSent, makeSheets, mayPick, myId, myPick, nameOf, optionData, playerName, scoreData, sentRows, sheetRows, volumeControl } from '../lib/stage.js';
 import { makeOrder } from '../lib/order.js';
-import { ACCEPT, sendPicture } from '../lib/upload.js';
+import { ACCEPT, sendFace, sendPicture } from '../lib/upload.js';
 
 /** The player in a practice game (practice.js) joins by itself, and isn't the person whose browser it is. */
 const TEST = new URLSearchParams(location.search).has('test') ? 'test-player-of-a-practice-game' : null;
@@ -28,9 +29,14 @@ export async function play(app, code) {
 
   let s = null;
   let [pressed, early] = [null, 0]; // the clue and round of buzzing I pressed in, and until when pressing too soon locks me out
+  let newFace = null; // chosen while joining, and sent once I'm in
+  async function changeFace(blob) {
+    if (blob === null) return live.send({ t: 'noFace' });
+    try { await sendFace(code, myKey(), blob); } catch (error) { toast(`Your picture didn’t work: ${error.message} Press your name to try again.`, true); }
+  }
   const lost = connection();
   const live = connect(code, 'player', {
-    state(next) { if (!next.you) return; s = next; render(); },
+    state(next) { if (!next.you) return; s = next; render(); if (newFace) { const blob = newFace; newFace = null; changeFace(blob); } },
     status: lost.status,
     message(m) {
       if (m.t === 'open') live.send({ t: 'join', key: myKey() });
@@ -46,20 +52,39 @@ export async function play(app, code) {
   function askName() {
     if (app.querySelector('.name-form')) return;
     const name = h('input', { type: 'text', maxLength: 20, required: true, autocomplete: 'nickname', value: localStorage.getItem('name') ?? '', 'aria-label': 'Your name', placeholder: 'Your name' });
-    app.replaceChildren(h('main.welcome', {}, logo(), h('form.name-form', { onsubmit(event) { event.preventDefault(); localStorage.setItem('name', name.value); live.send({ t: 'join', key: myKey(), name: name.value }); } },
-      h('p', {}, 'You’re joining'), h('h1', {}, about.title), h('label.field', {}, h('span', {}, 'What should we call you?'), name), h('button.button.primary.big', {}, 'Join the game'))));
+    const picker = facePicker();
+    const form = h('form.name-form', { async onsubmit(event) { event.preventDefault(); newFace = await picker.picked() ?? null; localStorage.setItem('name', name.value); live.send({ t: 'join', key: myKey(), name: name.value }); } },
+      h('p', {}, 'You’re joining'), h('h1', {}, about.title), h('label.field', {}, h('span', {}, 'What should we call you?'), name), picker.el, h('button.button.primary.big', {}, 'Join the game'));
+    picker.listen(form);
+    app.replaceChildren(h('main.welcome', {}, logo(), form));
     name.focus();
   }
 
-  const changeName = async () => { const name = await ask('Your name', { yes: 'Change', input: { value: playerName(s, s.you), maxLength: 20 } }); if (name?.trim()) { if (!TEST) localStorage.setItem('name', name); live.send({ t: 'rename', name }); } };
-  const top = region('header.bar', (d) => [logo(true), h('span.bar-title', {}, d.title), volumeControl(), h('button.button.dark', { title: 'Change your name', onclick: changeName }, d.name)]);
+  function changeMe() {
+    const me = s.players.find((p) => p.id === s.you);
+    const name = h('input', { type: 'text', maxLength: 20, required: true, value: me.name, 'aria-label': 'Your name' });
+    const picker = facePicker({ name: me.name, file: me.face, color: me.color });
+    const form = h('form', { async onsubmit(event) {
+      event.preventDefault();
+      const blob = await picker.picked();
+      dialog.close();
+      if (name.value.trim() && name.value !== me.name) { if (!TEST) localStorage.setItem('name', name.value); live.send({ t: 'rename', name: name.value }); }
+      if (blob !== undefined) changeFace(blob);
+    } }, h('h2', {}, 'You'), h('label.field', {}, h('span', {}, 'Name'), name), picker.el,
+    h('div.row.end', {}, h('button.button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'), h('button.button.primary', {}, 'Change')));
+    picker.listen(form);
+    const dialog = h('dialog.ask', { onclose: () => dialog.remove() }, form);
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+  const top = region('header.bar', (d) => [logo(true), h('span.bar-title', {}, d.title), volumeControl(), h('button.button.dark.me', { title: 'Change your name or picture', onclick: changeMe }, face(d), d.name)]);
 
   const lobby = region('main.lobby.waiting-room', (d) => [
     h('section.invite', {}, h('h1', {}, 'You’re in!'), h('p', {}, 'The host starts the game. Sound can come up, so check your volume.')),
     h('section.panel', {}, h('h2', {}, d.teams.length ? 'Pick a team' : `${d.players.length} ${d.players.length === 1 ? 'player' : 'players'}`),
       d.teams.length
-        ? h('div.teams', {}, d.teams.map((t) => { const mine = d.players.some((p) => p.id === d.you && p.team === t.id); return h('button.team', { class: `hue-${t.color} ${mine ? 'chosen' : ''}`, 'aria-pressed': String(mine), 'data-keep': t.id, onclick: () => live.send({ t: 'team', team: t.id }) }, h('span.team-name', {}, t.name), h('span', {}, d.players.filter((p) => p.team === t.id).map((p) => p.name).join(', ') || 'Nobody yet')); }))
-        : h('ul.people', {}, d.players.map((p) => h('li.person', { class: `hue-${p.color} ${p.online ? '' : 'away'}` }, p.id === d.you ? `${p.name} (you)` : p.name)))),
+        ? h('div.teams', {}, d.teams.map((t) => { const mine = d.players.some((p) => p.id === d.you && p.team === t.id); return h('button.team', { class: `hue-${t.color} ${mine ? 'chosen' : ''}`, 'aria-pressed': String(mine), 'data-keep': t.id, onclick: () => live.send({ t: 'team', team: t.id }) }, h('span.team-name', {}, t.name), h('span.team-members', {}, d.players.some((p) => p.team === t.id) ? d.players.filter((p) => p.team === t.id).map((p) => h('span', {}, face(p), p.name)) : 'Nobody yet')); }))
+        : h('ul.people', {}, d.players.map((p) => h('li.person', { class: `hue-${p.color} ${p.online ? '' : 'away'}` }, face(p), p.id === d.you ? `${p.name} (you)` : p.name)))),
     d.choices.length > 0 && h('section.panel', {}, h('h2', {}, 'Choose yours'), h('div.hand', {}, d.choices.map((card) => cardButton(card, { chosen: d.hand.some((x) => x.card === card.id), act: () => live.send({ t: 'choose', card: card.id }) }))))]);
 
   // Gimmicks
@@ -233,7 +258,7 @@ export async function play(app, code) {
 
   function render() {
     news(s);
-    top.set({ title: s.title, name: playerName(s, s.you) });
+    top.set({ title: s.title, name: playerName(s, s.you), face: s.players.find((p) => p.id === s.you)?.face, color: s.players.find((p) => p.id === s.you)?.color });
     if (s.phase === 'lobby') lobby.set({ players: s.players, teams: s.teams, you: s.you, choices: choices(), hand: s.hand });
     else {
       const list = scoreData(s, s.you);
