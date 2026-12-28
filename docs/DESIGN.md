@@ -53,6 +53,19 @@ Friends make Jeopardy-style boards and play them together from different places,
 - `undo` takes the last right or wrong back while nobody has buzzed since. After that the host judges that pick.
 - Options stay asleep for a moment after the buzz: the finger that buzzed is still over them.
 
+## Everyone at once, numbers, Daily Doubles and the countdown
+- `clue.reply` `'pick'`: everyone picks an option. Showing the answer marks them. A wrong pick costs nothing, unless there's a wager on it. If no option is ticked right, the host says which it is.
+- `'near'` and `'under'` (closest without going over): `clue.target` is the number, only sent to the host until the answer. On the board only the closest score, and ties all win. In the final the places pay as usual. If everyone goes over nobody wins, and the host can still give points by hand.
+- `clue.double`: whoever's turn it is wagers (stage `'wager'`, with `clue.daily`), then answers alone. The wager is lost on a wrong answer whatever the penalty setting. The board never says where one is, not even to the host.
+- `clue.time`: seconds, starting when players can answer. It waits while someone who buzzed answers. At zero the server closes, `TIMING.late` after, so what was sent at the last moment counts. Pages send what's written but not sent by themselves.
+
+## Before and after a game
+- The host sees what the next click brings (`coming` in the view). Players never get it.
+- `category.color`: 0 to 7, or `#rrggbb`. Without it, a category's place decides.
+- "See it as a player" (`site/lib/preview.js`) runs in the page, with no game behind it.
+- Copied questions keep the points of the square they go in. Lists and other boards only fill empty squares.
+- `game.log` keeps every change of score with its question. `results()` makes the table, saved per board when a game finishes or ends, once per game. Deleting the board deletes them.
+
 ## Sending in an answer
 - `clue.reply` (`'text'` or `'image'`) makes a question one where everyone sends something in instead of buzzing. The host can also
   switch it during the game, until someone has answered. The stage is then `sending` where it would be `open`.

@@ -16,6 +16,14 @@ export function h(tag, props = {}, ...children) {
   return el;
 }
 
+/** A colour's props for h(): one of the site's eight by number, or '#rrggbb' with words that can be read on it. */
+export function paint(color, more = '') {
+  if (typeof color !== 'string') return { class: `hue-${color} ${more}` };
+  const [r, g, b] = [1, 3, 5].map((i) => { const x = parseInt(color.slice(i, i + 2), 16) / 255; return x <= 0.04 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+  const light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return { class: more, style: `--tile:${color};--edge:color-mix(in srgb,${color},#000 32%);${light < 0.2 ? '--ink:#fff;' : ''}--bright:color-mix(in srgb,${color},#fff ${light < 0.3 ? 55 : 0}%)` };
+}
+
 /**
  * Part of a page that's rebuilt only when its data changes. Without this, a button could be replaced between pressing and
  * letting go, and the click would be lost.

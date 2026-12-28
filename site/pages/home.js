@@ -1,5 +1,5 @@
 // Start page: join a game, and your boards when you're signed in.
-import { api, ask, h, themeSwitch, toast, tryTo } from '../lib/dom.js';
+import { api, ask, h, paint, themeSwitch, toast, tryTo } from '../lib/dom.js';
 import { people } from './people.js';
 
 const PROBLEMS = {
@@ -49,21 +49,22 @@ export async function home(app) {
     const { boards, games } = await api('/api/boards');
     list.replaceChildren(
       ...(games.length ? [h('div.running', {}, games.map((g) => h('div.running-game', {}, h('span', {}, h('strong', {}, g.title), ` is running. Code ${g.code}, ${g.players} ${g.players === 1 ? 'player' : 'players'}`),
-        h('div.row', {}, h('a.button.primary', { href: `/host/${g.code}` }, 'Back to hosting'), h('button.button', { onclick: tryTo(async () => { if (await ask('End this game?', { text: 'Everyone in it is sent out and the scores are gone.', yes: 'End game', danger: true })) { await api(`/api/games/${g.code}`, { method: 'DELETE' }); await refresh(); } }) }, 'End')))))] : []),
+        h('div.row', {}, h('a.button.primary', { href: `/host/${g.code}` }, 'Back to hosting'), h('button.button', { onclick: tryTo(async () => { if (await ask('End this game?', { text: 'Everyone in it is sent out. The scores so far are kept under the board’s results.', yes: 'End game', danger: true })) { await api(`/api/games/${g.code}`, { method: 'DELETE' }); await refresh(); } }) }, 'End')))))] : []),
       boards.length ? h('div.cards', {}, boards.map(card)) : h('div.empty', {}, h('h3', {}, 'No boards yet'), h('p', {}, 'Start with five categories, worth 100 to 500 points. You can change the size.')));
   }
   function card(b) {
     const { written: filled, questions: all } = b;
     const parts = [b.boards > 1 && `${b.boards} boards`, b.final && 'a final'].filter(Boolean).join(' and ');
-    const mini = h('div.mini', { 'aria-hidden': 'true' }, Array.from({ length: b.rows }, (_, r) => b.filled.map((column, c) => h('i', { class: column[r] ? `hue-${c}` : 'none' }))));
+    const mini = h('div.mini', { 'aria-hidden': 'true' }, Array.from({ length: b.rows }, (_, r) => b.filled.map((column, c) => h('i', { ...(column[r] ? paint(b.colors[c]) : { class: 'none' }) }))));
     mini.style.setProperty('--columns', b.filled.length);
     return h('article.card', {},
       h('a.card-main', { href: `/edit/${b.id}` }, mini, h('h3', {}, b.title), h('p', {}, filled === all ? `${all} questions, ready to play` : `${filled} of ${all} questions written`, parts && `. With ${parts}`)),
       h('div.card-actions', {},
         h('button.button.primary', { disabled: filled === 0, onclick: tryTo(async () => { location.href = `/host/${(await api('/api/games', { method: 'POST', body: { board: b.id } })).code}`; }) }, 'Host'),
         h('a.button', { href: `/edit/${b.id}` }, 'Edit'),
+        b.games > 0 && h('button.button.quiet', { title: 'Scores of games played with this board', onclick: tryTo(async () => { (await import('./results.js')).openResults(b.id, b.title, refresh); }) }, 'Results'),
         h('button.button.quiet', { onclick: tryTo(async () => { await api('/api/boards', { method: 'POST', body: { copy: b.id } }); await refresh(); }) }, 'Copy'),
-        h('button.button.quiet', { onclick: tryTo(async () => { if (await ask(`Delete “${b.title}”?`, { text: 'The board and its questions can’t be brought back.', yes: 'Delete', danger: true })) { await api(`/api/boards/${b.id}`, { method: 'DELETE' }); await refresh(); } }) }, 'Delete')));
+        h('button.button.quiet', { onclick: tryTo(async () => { if (await ask(`Delete “${b.title}”?`, { text: `The board and its questions${b.games ? ' and results' : ''} can’t be brought back.`, yes: 'Delete', danger: true })) { await api(`/api/boards/${b.id}`, { method: 'DELETE' }); await refresh(); } }) }, 'Delete')));
   }
   addEventListener('boards', () => refresh().catch(() => {})); // import.js made one
   await refresh();

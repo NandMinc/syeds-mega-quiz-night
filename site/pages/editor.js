@@ -1,11 +1,15 @@
 // The board editor. It saves by itself a moment after each change.
-import { emptyCategory, emptyClue, emptyFinal, emptyRound, emptySlide, emptyStep, FINAL_REPLIES, fitMedia, isEmptySlide, isPlayable, itemsOf, LAYOUTS, LIMITS, mediaOf, readFinal, readYouTube, REPLIES, roundName, setSlides, slidesOf, slideWords, WAGERS } from '/shared/board.js';
+import { emptyCategory, emptyClue, emptyFinal, emptyRound, emptySlide, emptyStep, FINAL_REPLIES, fitMedia, isEmptySlide, isPlayable, itemsOf, LAYOUTS, LIMITS, LISTS, mediaOf, NUMBERS, readFinal, readNumber, readYouTube, REPLIES, roundName, setSlides, slidesOf, slideWords, WAGERS } from '/shared/board.js';
 import { MOST } from '/shared/free.js';
 import { itemsFrom, optionsFrom } from '../lib/deck.js';
 import { sortable } from '../lib/order.js';
-import { api, ask, h, logo, pickOne, themeSwitch, toast, tryTo } from '../lib/dom.js';
+import { api, ask, h, logo, paint, pickOne, themeSwitch, toast, tryTo } from '../lib/dom.js';
+import { fillSquare, isFree } from '../lib/paste.js';
+import { openPreview } from '../lib/preview.js';
+import { makeSheet } from '../lib/free.js';
 import { makeSlide } from '../lib/slide.js';
 import { ACCEPT, fromLink, upload as send } from '../lib/upload.js';
+import { fromBoard, fromList } from './borrow.js';
 import { drawKit } from './kit.js';
 
 export async function editor(app, id) {
@@ -199,17 +203,18 @@ export async function editor(app, id) {
     progress.textContent = `${all.filter(isPlayable).length} of ${all.length} questions written`;
     grid.style.setProperty('--columns', round.categories.length);
     grid.replaceChildren(
-      ...round.categories.map((category, c) => h('div.edit-head', { class: `hue-${c}` },
+      ...round.categories.map((category, c) => h('div.edit-head', paint(category.color ?? c),
         h('textarea', { value: category.name, rows: 2, maxLength: LIMITS.category, placeholder: `Category ${c + 1}`, 'aria-label': `Name of category ${c + 1}`, oninput() { category.name = this.value.replace(/\n/g, ' '); changed(); }, onkeydown(event) { if (event.key === 'Enter') { event.preventDefault(); this.blur(); } } }),
         h('div.edit-head-tools', {},
+          h('button.swatch', { title: 'Change the colour', 'aria-label': `Change the colour of category ${c + 1}`, onclick: () => pickColor(category, c) }),
           c > 0 && h('button', { title: 'Move left', 'aria-label': `Move category ${c + 1} left`, onclick: () => move(c, c - 1) }, '←'),
           c < round.categories.length - 1 && h('button', { title: 'Move right', 'aria-label': `Move category ${c + 1} right`, onclick: () => move(c, c + 1) }, '→'),
           round.categories.length > 1 && h('button', { title: 'Remove category', 'aria-label': `Remove category ${c + 1}`, onclick: () => removeCategory(c) }, '×')))),
       ...Array.from({ length: rows() }, (_, r) => round.categories.map(({ clues }, c) => {
         const clue = clues[r];
         const done = isPlayable(clue);
-        return h('button.edit-cell', { class: done ? `hue-${c} done` : '', 'aria-label': `${clue.value} points: ${summary(clue) || (done ? 'a slide' : 'empty')}`, onclick: () => openClue(c, r) },
-          h('strong', {}, String(clue.value)), h('span', {}, summary(clue) || (done ? 'A slide' : 'Add a question')), done && isEmpty(clue, 'answer') && h('em', {}, 'No answer yet'));
+        return h('button.edit-cell', { ...(done ? paint(round.categories[c].color ?? c, 'done') : {}), 'aria-label': `${clue.value} points: ${summary(clue) || (done ? 'a slide' : 'empty')}`, onclick: () => openClue(c, r) },
+          h('strong', {}, String(clue.value)), h('span', {}, summary(clue) || (done ? 'A slide' : 'Add a question')), done && isEmpty(clue, 'answer') && h('em', {}, 'No answer yet'), clue.double && h('em.double', {}, 'Daily Double'));
       })).flat());
     tools.replaceChildren(...[
       board.rounds.length > 1 && h('input.round-name', { type: 'text', value: round.name ?? '', maxLength: LIMITS.category, placeholder: roundName(board, part), 'aria-label': 'Name of this board', oninput() { if (this.value.trim()) round.name = this.value; else delete round.name; rename(roundName(board, part)); changed(); } }),
@@ -217,9 +222,20 @@ export async function editor(app, id) {
       h('button.button', { disabled: rows() >= LIMITS.rows, onclick() { const values = round.categories[0].clues.map((x) => x.value); const step = values.length > 1 ? values.at(-1) - values.at(-2) : values[0]; for (const c of round.categories) c.clues.push(emptyClue(Math.max(0, Math.min(LIMITS.value, values.at(-1) + step)))); update(); } }, 'Add row'),
       h('button.button', { disabled: rows() <= 1, onclick: removeRow }, 'Remove last row'),
       h('button.button', { onclick: setPoints }, 'Set points'),
+      h('button.button', { onclick: async () => { const from = await pickOne('Add questions', [{ value: 'board', name: 'From another board', about: 'Whole categories, or single questions' }, { value: 'list', name: 'From a list', about: 'Paste cells from a spreadsheet, or type them' }], 'They go in empty squares. Nothing you’ve written is replaced.'); if (from) (from === 'board' ? fromBoard : fromList)({ id, now: board, round, done: update }); } }, 'Add questions'),
       ...(board.rounds.length > 1 ? [part > 0 && h('button.button', { onclick: () => moveBoard(-1) }, 'Play earlier'), part < board.rounds.length - 1 && h('button.button', { onclick: () => moveBoard(1) }, 'Play later'), h('button.button', { onclick: removeBoard }, 'Remove board')] : [])].filter(Boolean));
   }
   const update = () => { draw(); changed(); };
+  function pickColor(category, c) {
+    const use = (color) => { if (color === null) delete category.color; else category.color = color; dialog.close(); update(); };
+    const own = h('input', { type: 'color', value: typeof category.color === 'string' ? category.color : '#e0483e' });
+    const dialog = h('dialog.ask', { onclose: () => dialog.remove() }, h('div.pick', {}, h('h2', {}, `Colour of ${category.name || `Category ${c + 1}`}`),
+      h('div.swatches', {}, ['Coral', 'Gold', 'Lime', 'Mint', 'Sky', 'Blue', 'Purple', 'Pink'].map((name, n) => h('button', { ...paint(n), title: name, 'aria-label': name, 'aria-pressed': String((category.color ?? c) === n), onclick: () => use(n) }))),
+      h('div.row', {}, h('label.field.own-color', {}, h('span', {}, 'Or any other'), own), h('button.button', { onclick: () => use(own.value) }, 'Use this one')),
+      h('div.row.end', {}, category.color !== undefined && h('button.button.quiet', { onclick: () => use(null) }, 'Back to the usual'), h('button.button', { onclick: () => dialog.close() }, 'Cancel'))));
+    document.body.append(dialog);
+    dialog.showModal();
+  }
   function move(from, to) { round.categories.splice(to, 0, ...round.categories.splice(from, 1)); update(); }
   const written = (clues) => clues.filter((x) => !isEmpty(x, 'question') || !isEmpty(x, 'answer')).length;
   async function removeCategory(c) {
@@ -244,20 +260,34 @@ export async function editor(app, id) {
 
   // One clue
 
+  /** The question that was copied last, in any board on this browser. */
+  function copied() { try { const x = JSON.parse(localStorage.getItem('question')); return x?.question && x.answer ? x : null; } catch { return null; } }
+
   /** A square, or `openClue('final', side, step)`. */
   function openClue(c, r, n = 0) {
     const isFinal = c === 'final';
-    let [side, preview, uploading] = [isFinal ? r : 'question', null, null];
+    let [side, at, preview, uploading] = [isFinal ? r : 'question', 0, null, null]; // `at`: which of that side's slides
     const kept = {}; // media taken off a slide by changing its layout, in case they change back
     const dialog = h('dialog.clue-editor', { onclose() { uploading?.abort(); preview?.destroy(); dialog.remove(); draw(); if (!isFinal) grid.children[round.categories.length * (r + 1) + c]?.focus(); } });
     const go = (dc, dr) => {
-      const at = (c + dc) + (r + dr) * round.categories.length;
+      const spot = (c + dc) + (r + dr) * round.categories.length;
       const all = round.categories.length * rows();
-      const next = (at + all) % all;
+      const next = (spot + all) % all;
       c = next % round.categories.length;
       r = Math.floor(next / round.categories.length);
-      side = 'question';
+      [side, at] = ['question', 0];
       build();
+    };
+    /** For the players' view: this question, or the next one that's written. `peek` only asks whether there is one. */
+    const forPreview = (way, peek = false) => {
+      if (isFinal) { const step = board.final.steps[n]; return way ? null : { clue: step, name: step.name || board.final.name || 'Final question', hue: 1, value: step.worth === 'points' ? step.value : null }; }
+      const all = round.categories.length * rows();
+      let to = c + r * round.categories.length;
+      if (way) { do to += way; while (to >= 0 && to < all && !isPlayable(round.categories[to % round.categories.length].clues[Math.floor(to / round.categories.length)])); if (to < 0 || to >= all) return null; }
+      const [cc, rr] = [to % round.categories.length, Math.floor(to / round.categories.length)];
+      if (way && !peek) { [c, r, side, at] = [cc, rr, 'question', 0]; build(); }
+      const category = round.categories[cc];
+      return { clue: category.clues[rr], name: category.name || `Category ${cc + 1}`, hue: category.color ?? cc, value: category.clues[rr].value };
     };
     const stage = h('div.preview-frame');
     let previewTimer;
@@ -267,9 +297,12 @@ export async function editor(app, id) {
       uploading?.abort();
       const category = isFinal ? { name: board.final.steps[n].name || board.final.name || 'Final question' } : round.categories[c];
       const clue = isFinal ? board.final.steps[n] : category.clues[r];
-      const hue = isFinal ? 1 : c;
-      const slide = clue[side];
-      const slideKey = `${c} ${r} ${side}`;
+      const hue = isFinal ? 1 : category.color ?? c;
+      const all = slidesOf(clue, side);
+      at = Math.min(at, all.length - 1);
+      const slide = all[at];
+      const slideKey = `${c} ${r} ${side} ${at}`;
+      const putSlides = (slides, open = at) => { setSlides(clue, side, slides); at = open; changed(); build(); };
       const stillHere = () => dialog.open && dialog.contains(stage) && dialog.dataset.at === slideKey;
       dialog.dataset.at = slideKey;
       const setMedia = (media) => { slide.media = media; changed(); build(); };
@@ -327,10 +360,19 @@ export async function editor(app, id) {
       }
 
       const free = slide.layout === 'free';
-      const count = slidesOf(clue, side).length;
+      /** Every slide of the question or the answer, small, with the one that's being written marked. */
+      function slideStrip() {
+        return h('div.slide-strip', { role: 'group', 'aria-label': `Slides of the ${side}` }, all.map((x, n) => {
+          let look = h('span', {}, slideWords(x).slice(0, 60) || 'Empty');
+          if (x.layout === 'free') { const sheet = makeSheet({ still: true }); sheet.draw(x); look = sheet.el; } else if (!x.media || x.media.kind === 'image') look = makeSlide(x).el;
+          return h('button.strip-slide', { type: 'button', 'aria-current': n === at ? 'true' : null, 'aria-label': `Slide ${n + 1} of ${all.length}`, onclick() { at = n; build(); } }, h('div.slide-frame', {}, look), h('small', {}, `Slide ${n + 1}`));
+        }), all.length < MOST.slides && h('button.strip-add', { type: 'button', title: 'Add a slide', 'aria-label': `Add a slide to the ${side}`, onclick: () => putSlides([...all.slice(0, at + 1), emptySlide(), ...all.slice(at + 1)], at + 1) }, '+'),
+        all.length > 1 && h('div.strip-tools', {}, h('small', {}, side === 'question' ? `This question has ${all.length} slides. The host clicks through them before the answer.` : `This answer has ${all.length} slides, shown one after the other.`),
+          h('button.link', { type: 'button', async onclick() { if (!isEmptySlide(slide) && !await ask(`Remove slide ${at + 1}?`, { yes: 'Remove', danger: true })) return; putSlides(all.filter((_, n) => n !== at), Math.max(0, at - 1)); } }, `Remove slide ${at + 1}`)));
+      }
       const advanced = tryTo(async () => {
         const { openAdvanced } = await import('./advanced.js');
-        await openAdvanced({ clue, side, hue, title: isFinal ? category.name : `${category.name || `Category ${c + 1}`} for ${clue.value}`, saved: savedToo, changed });
+        await openAdvanced({ clue, side, n: at, hue, title: isFinal ? category.name : `${category.name || `Category ${c + 1}`} for ${clue.value}`, saved: savedToo, changed });
         build();
       });
       /** An advanced slide back to a simple one, with its words and its first picture, sound or video. */
@@ -338,15 +380,14 @@ export async function editor(app, id) {
         if (!await ask('Make this a simple slide?', { text: 'It keeps its words and its first picture, sound or video. Everything else on it is lost.', yes: 'Make it simple', danger: true })) return;
         const media = mediaOf(slide)[0] ?? null;
         const layout = Object.keys(LAYOUTS).find((x) => (media ? fitMedia(media, LAYOUTS[x].media) && LAYOUTS[x].media.includes(media.sound ? 'audio' : media.kind) : x === 'text'));
-        clue[side] = { layout, text: isEmptySlide(slide) ? '' : slide.objs.some((o) => o.type === 'box' || o.type === 'table') ? slideWords({ ...slide, bgMedia: null, objs: slide.objs.filter((o) => !o.media) }).slice(0, LIMITS.text) : '', media };
-        changed();
-        build();
+        all[at] = { layout, text: isEmptySlide(slide) ? '' : slide.objs.some((o) => o.type === 'box' || o.type === 'table') ? slideWords({ ...slide, bgMedia: null, objs: slide.objs.filter((o) => !o.media) }).slice(0, LIMITS.text) : '', media };
+        putSlides(all);
       }
 
       /** How players answer, and the things to sort or pick from if that's how. */
       function answerWith() {
         const kinds = Object.entries(isFinal ? FINAL_REPLIES : REPLIES);
-        const picks = clue.reply === 'choice';
+        const picks = ['choice', 'pick'].includes(clue.reply);
         const fill = (always) => {
           const found = (picks ? optionsFrom : itemsFrom)(slidesOf(clue, 'question'), slidesOf(clue, 'answer'), LIMITS.items);
           if (!found.items.length) { if (always) toast(picks ? 'There are no pictures or lists of options on these slides.' : 'There are fewer than three pictures on these slides.', true); return; }
@@ -356,16 +397,22 @@ export async function editor(app, id) {
           if (!found.known) clue.judged = true;
           toast(found.known ? 'Filled in from your slides, in the answer’s order. Check it.' : 'Filled in from your slides. Their right order isn’t clear, so you pick who did best in the game.');
         };
-        const about = { order: 'Players get these shuffled and drag them into order.', choice: 'Whoever buzzes first clicks one, here or on its picture on the slide.', spot: 'Whoever buzzes first clicks somewhere on the slide. Everyone sees where, and you say if it’s right.',
+        const about = { order: 'Players get these shuffled and drag them into order.', choice: 'Whoever buzzes first clicks one, here or on its picture on the slide.', pick: 'No buzzers: everyone picks one, and all who are right get the points. A wrong pick costs nothing, unless it’s played for a wager.',
+          near: 'No buzzers: everyone sends a number, and the closest one gets the points.', under: 'Price Is Right rules: the closest number wins, but going over is out. If everyone goes over, nobody wins.', spot: 'Whoever buzzes first clicks somewhere on the slide. Everyone sees where, and you say if it’s right.',
           talk: 'You run it: nobody buzzes, and you give points by hand.', write: 'It comes in as they type, in secret, until you say stop. Then you mark each one.', text: 'Answers come in with their times, and only the host sees them until they’re marked.', image: 'Answers come in with their times, and only the host sees them until they’re marked.' }[clue.reply];
         const choose = h('select', { onchange() {
           if (this.value) clue.reply = this.value; else delete clue.reply;
-          if (['order', 'choice'].includes(clue.reply) && !clue.items?.length) clue.items = [1, 2, 3].map(() => ({ name: '', file: null }));
+          if (LISTS.includes(clue.reply) && !clue.items?.length) clue.items = [1, 2, 3].map(() => ({ name: '', file: null }));
           changed();
           build();
-          if (['order', 'choice'].includes(clue.reply) && !itemsOf(clue).length) dialog.querySelector('.fill-in')?.dispatchEvent(new CustomEvent('fill'));
+          if (LISTS.includes(clue.reply) && !itemsOf(clue).length) dialog.querySelector('.fill-in')?.dispatchEvent(new CustomEvent('fill'));
         } }, kinds.map(([value, name]) => h('option', { value, selected: value === (clue.reply ?? '') }, name)));
-        return h('div.field', {}, h('label.field', {}, h('span', {}, 'Players answer with'), choose, about && h('small', {}, about)), (clue.reply === 'order' || picks) && itemList(fill, picks));
+        return h('div.field', {}, h('label.field', {}, h('span', {}, 'Players answer with'), choose, about && h('small', {}, about)), (clue.reply === 'order' || picks) && itemList(fill, picks),
+          NUMBERS.includes(clue.reply) && h('label.field', {}, h('span', {}, 'The right number'), h('input', { type: 'text', inputMode: 'decimal', maxLength: 30, value: clue.target ?? '', placeholder: 'For example 1200', onchange() { const n = readNumber(this.value); if (n === null) { delete clue.target; if (this.value.trim()) toast('That isn’t a number.', true); this.value = ''; } else { clue.target = n; this.value = n; } changed(); } }), h('small', {}, 'Left empty, the host is asked for it in the game.')),
+          h('div.row.more-rules', {}, h('label.field.short', {}, h('span', {}, 'Countdown (seconds)'), h('input', { type: 'number', min: 0, max: LIMITS.time, step: 5, value: clue.time || '', placeholder: 'None', onchange() { const n = Math.min(LIMITS.time, Math.max(0, Math.round(Number(this.value) || 0))); if (n) clue.time = n; else delete clue.time; this.value = n || ''; changed(); } })),
+            !isFinal && h('label.tick', {}, h('input', { type: 'checkbox', checked: clue.double === true, onchange() { if (this.checked) clue.double = true; else delete clue.double; changed(); build(); } }), 'Daily Double')),
+          clue.time > 0 && h('small', {}, 'It starts when players can answer. At zero, nobody can buzz or send any more.'),
+          clue.double && h('small', {}, 'Nobody knows until it’s picked. Whoever picks next wagers points, then answers alone.'));
       }
       function itemList(fill, picks) {
         clue.items ??= [];
@@ -397,26 +444,29 @@ export async function editor(app, id) {
       }
 
       const text = !free && h('textarea', { value: slide.text, maxLength: LIMITS.text, rows: slide.layout === 'text' ? 6 : 3, placeholder: side === 'question' ? 'What is the question?' : 'What is the answer?', oninput() { slide.text = this.value; changed(); clearTimeout(previewTimer); if (preview && !isEmptySlide(slide) && !stage.querySelector('.preview-empty')) preview.update(slide); else showPreview(slide); } });
-      const tab = (name, label) => h('button', { role: 'tab', 'aria-selected': String(side === name), onclick() { side = name; build(); } }, label, isEmpty(clue, name) ? null : h('i.dot', { title: 'Written' }));
+      const tab = (name, label) => h('button', { role: 'tab', 'aria-selected': String(side === name), onclick() { [side, at] = [name, 0]; build(); } }, label, isEmpty(clue, name) ? null : h('i.dot', { title: 'Written' }));
       dialog.onpaste = (event) => {
         const file = [...event.clipboardData.files][0];
         if (file && !free && LAYOUTS[slide.layout].media.length && !slide.media) { event.preventDefault(); upload(file); }
       };
       dialog.replaceChildren(
-        h('header', { class: `hue-${hue}` },
+        h('header', paint(hue),
           h('div.clue-editor-title', {}, h('span', {}, category.name || `Category ${c + 1}`), !isFinal && h('label', {}, h('input', { type: 'number', min: 0, max: LIMITS.value, step: 50, value: clue.value, 'aria-label': 'Points', onchange() { clue.value = Math.min(LIMITS.value, Math.max(0, Math.round(Number(this.value) || 0))); this.value = clue.value; changed(); } }), 'points')),
-          h('div.row', {}, !isFinal && [h('button.button', { onclick: () => go(-1, 0) }, 'Previous'), h('button.button', { onclick: () => go(1, 0) }, 'Next')], h('button.button.ink', { onclick: () => dialog.close() }, 'Done'))),
+          h('div.row', {},
+            !isFinal && h('button.button', { title: 'Copy this question, to paste it in another square or board', onclick() { try { localStorage.setItem('question', JSON.stringify(clue)); toast('Question copied. Open another square, here or in another board, and press Paste.'); build(); } catch { toast('Your browser didn’t let the site copy that.', true); } } }, 'Copy'),
+            !isFinal && copied() && h('button.button', { title: 'Put the copied question here', async onclick() { const from = copied(); if (!from || (!isFree(clue) && !await ask('Replace this question?', { text: 'The copied one takes its place. The points stay as they are.', yes: 'Replace', danger: true }))) return; fillSquare(category, r, from); [side, at] = ['question', 0]; changed(); build(); } }, 'Paste'),
+            h('button.button', { onclick: () => { if (!isPlayable(clue)) return toast('Write the question first.', true); openPreview(forPreview, { side, n: at }); } }, 'See it as a player'),
+            !isFinal && [h('button.button', { onclick: () => go(-1, 0) }, 'Previous'), h('button.button', { onclick: () => go(1, 0) }, 'Next')], h('button.button.ink', { onclick: () => dialog.close() }, 'Done'))),
         h('div.clue-editor-body', {},
           h('div.fields', {},
             h('div.tabs', { role: 'tablist' }, tab('question', 'Question'), tab('answer', 'Answer')),
-            count > 1 && h('p.more-slides', {}, h('strong', {}, `This ${side} has ${count} slides.`), ' Here you see the first. The others are in the advanced editor.'),
             free && [h('p', {}, 'This slide was made in the advanced editor.'), h('div.row', {}, h('button.button.primary', { onclick: advanced }, 'Open the advanced editor'), h('button.button', { onclick: simplify }, 'Make it simple'))],
-            side === 'question' && answerWith(),
+            side === 'question' && at === 0 && answerWith(),
             !free && [h('fieldset.layouts', {}, h('legend', {}, 'Layout'), Object.entries(LAYOUTS).map(([layout, { name }]) => h('label', {}, h('input', { type: 'radio', name: 'layout', checked: slide.layout === layout, onchange: () => setLayout(layout) }), h(`span.layout-icon.icon-${layout}`, { 'aria-hidden': 'true' }, h('i'), h('i')), h('span', {}, name)))),
             mediaFields(),
             h('label.field', {}, h('span', {}, slide.layout === 'text' ? 'Text' : 'Text (optional)'), text),
             h('div.go-advanced', {}, h('button.button', { onclick: advanced }, 'Advanced'), h('p.hint', {}, 'Put things anywhere, use shapes and tables, or add more slides.'))]),
-          h('div.preview', {}, stage, side === 'answer' && h('p.hint', {}, 'Only the host sees this until they show the answer.'))));
+          h('div.preview', {}, stage, slideStrip(), side === 'answer' && h('p.hint', {}, 'Only the host sees this until they show the answer.'))));
       showPreview(slide);
       if (text && dialog.open && matchMedia('(pointer: fine)').matches) text.focus();
     }

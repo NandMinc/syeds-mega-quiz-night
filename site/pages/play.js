@@ -2,7 +2,7 @@
 import { isUsable, needsClue, needsTarget } from '/shared/cards.js';
 import { api, ask, h, logo, pickOne, region, toast } from '../lib/dom.js';
 import { alarm, connect } from '../lib/live.js';
-import { boardData, connection, makeBoard, makeClue, makeNews, makeOptions, makeResults, makeScores, makeSent, makeSheets, myId, myTurn, nameOf, optionData, playerName, scoreData, sentRows, sheetRows, volumeControl } from '../lib/stage.js';
+import { boardData, connection, makeBoard, makeClue, makeNews, makeOptions, makeResults, makeScores, makeSent, makeSheets, mayPick, myId, myPick, nameOf, optionData, playerName, scoreData, sentRows, sheetRows, volumeControl } from '../lib/stage.js';
 import { makeOrder } from '../lib/order.js';
 import { ACCEPT, sendPicture } from '../lib/upload.js';
 
@@ -87,7 +87,7 @@ export async function play(app, code) {
   const final = region('section.final', (d) => {
     if (d.stage === 'wager') {
       const input = h('input', { type: 'number', min: d.least, max: d.most, step: 1, required: true, inputMode: 'numeric', 'aria-label': 'Your wager', value: d.wager ?? '' });
-      return h('form.panel', { onsubmit(event) { event.preventDefault(); live.send({ t: 'wager', n: Number(input.value) }); } }, h('h2', {}, 'Your wager'), h('p', {}, `From ${d.least} to ${d.most}. The others can’t see it.`), input, h('button.button.primary.big', {}, d.wager === null ? 'Wager' : 'Change wager'), d.wager !== null && h('p', {}, `You wagered ${d.wager}.`));
+      return h('form.panel', { onsubmit(event) { event.preventDefault(); live.send({ t: 'wager', n: Number(input.value) }); } }, h('h2', {}, d.daily ? 'Daily Double!' : 'Your wager'), h('p', {}, `From ${d.least} to ${d.most}. ${d.daily ? 'You answer this one alone. Right wins your wager, wrong loses it.' : 'The others can’t see it.'}`), input, h('button.button.primary.big', {}, d.wager === null ? 'Wager' : 'Change wager'), d.wager !== null && h('p', {}, `You wagered ${d.wager}.`));
     }
     const text = h('textarea', { rows: 4, maxLength: 300, value: d.locked ? d.answer : drafts.get(d.seq) ?? d.answer, disabled: d.locked, 'aria-label': 'Your answer', placeholder: d.locked ? 'No answer' : 'Write your answer', oninput() { drafts.set(d.seq, this.value); clearTimeout(sending); sending = setTimeout(() => sendAnswer(this.value), 250); }, onchange() { clearTimeout(sending); sendAnswer(this.value); } });
     return h('div.panel', {}, h('h2', {}, 'Your answer'), text, h('p', {}, d.locked ? 'Answers are in.' : 'It’s sent as you type. The others can’t see it.'));
@@ -114,14 +114,16 @@ export async function play(app, code) {
   const reply = region('section.reply', (d) => {
     const change = d.mine && d.mine.share === undefined;
     if (d.done) return h('div.panel', {}, h('h2', {}, d.done));
+    const number = ['near', 'under'].includes(d.kind);
     const pictures = d.kind === 'image' && [
       h('div.sent-pictures', {}, d.files.map((file, i) => h('button', { 'aria-label': `Take picture ${i + 1} off`, title: 'Take it off', onclick() { draft.files = draft.files.filter((x) => x !== file); render(); } }, h('img', { src: `/media/${file}`, alt: '' }), h('span', { 'aria-hidden': 'true' }, '×')))),
       h('label.drop.add-pictures', { class: d.files.length + d.sending >= MOST_PICTURES ? 'off' : '' }, h('input', { type: 'file', accept: ACCEPT.image, multiple: true, disabled: d.files.length + d.sending >= MOST_PICTURES || !d.open, onchange() { addPictures(this.files); this.value = ''; } }),
         h('strong', {}, d.sending ? 'Sending your picture…' : 'Add a picture'), h('span', {}, `Choose, drop or paste. Up to ${MOST_PICTURES}`))];
     return h('form.panel', { onsubmit(event) { event.preventDefault(); live.send({ t: 'send', text: draft.text, files: draft.files }); } },
-      h('h2', {}, change ? 'Sent!' : 'Your answer'),
+      h('h2', {}, change ? 'Sent!' : number ? 'Your number' : 'Your answer'), number && h('p', {}, d.kind === 'under' ? 'The closest wins, without going over.' : 'The closest wins.'),
       h('p', {}, !d.open ? 'You can send it when the host says go.' : change ? 'Sending again replaces it, with the new time.' : d.mine ? 'That one is marked. You can try again.' : 'The others can’t see it until it’s marked.'),
-      h('textarea', { rows: 3, maxLength: 500, value: draft.text, 'data-keep': 'reply', 'aria-label': 'Your answer', placeholder: d.kind === 'image' ? 'Anything to say with it?' : 'Write your answer', oninput() { draft.text = this.value; } }),
+      number ? h('input', { type: 'text', inputMode: 'decimal', maxLength: 30, autocomplete: 'off', value: draft.text, 'data-keep': 'reply', 'aria-label': 'Your number', placeholder: 'For example 1200', oninput() { draft.text = this.value; } })
+        : h('textarea', { rows: 3, maxLength: 500, value: draft.text, 'data-keep': 'reply', 'aria-label': 'Your answer', placeholder: d.kind === 'image' ? 'Anything to say with it?' : 'Write your answer', oninput() { draft.text = this.value; } }),
       pictures, h('button.button.primary.big', { disabled: !d.open || d.sending > 0, 'data-keep': 'send' }, change ? 'Send again' : 'Send'), d.others > 0 && h('small', {}, `${d.others} sent so far`));
   });
   function showReply(x) {
@@ -137,6 +139,18 @@ export async function play(app, code) {
         note: done ? '' : !x.items ? 'The list comes up when the host says go.' : x.stage !== 'sending' ? 'The host isn’t taking answers now.' : change ? 'Sending again replaces it, with the new time.' : mine ? 'That one is marked. You can try again.' : 'Drag them, first to last. The others can’t see it until it’s marked.' });
     }
     reply.set({ seq: x.seq, kind: x.reply, open: x.stage === 'sending', done, mine: mine && { n: mine.n, share: mine.share }, files: [...draft.files], sending: draft.sending, others: x.sentBy.length });
+  }
+  /** The countdown is over: what's written but not sent goes as it is, so nobody loses it. */
+  const endOfTime = alarm(live);
+  function flush() {
+    const x = s?.clue;
+    if (!x) return;
+    if (x.stage === 'writing' && !x.mixed && drafts.has(x.seq)) { clearTimeout(sending); sendAnswer(drafts.get(x.seq)); }
+    if (x.stage === 'sending' && draft.seq === x.seq && (draft.text.trim() || draft.files.length) && !reply.el.hidden) {
+      const mine = x.sent.filter((y) => y.contestant === myId(s) && y.share === undefined).at(-1);
+      if (!mine) live.send({ t: 'send', text: draft.text, files: draft.files });
+    }
+    if (x.reply === 'order') sorter.flush();
   }
   const takesPictures = () => s?.clue?.reply === 'image' && s.clue.stage === 'sending' && !document.querySelector('dialog[open]');
   addEventListener('paste', (event) => { if (takesPictures() && event.clipboardData.files.length) { event.preventDefault(); addPictures(event.clipboardData.files); } });
@@ -176,6 +190,7 @@ export async function play(app, code) {
     const me = s.players.find((p) => p.id === s.you);
     const mine = s.settings.teams ? me.team : me.id;
     const now = live.now();
+    if (x.daily && x.stage !== 'answer' && x.daily.contestant !== mine) return look('off', 'Daily Double', x.daily.contestant === null ? 'Who plays it?' : `${nameOf(s, x.daily.contestant)} plays this one alone`);
     if (!x.asks) return look('off', 'Buzzer', 'Nothing to buzz for yet');
     if (x.talk && x.stage !== 'answer') return look('off', 'Listen', 'This one goes without buzzers');
     if (x.blocked?.includes(mine)) return look('off', 'Blocked', 'You can’t buzz on this one');
@@ -201,7 +216,7 @@ export async function play(app, code) {
   const board = makeBoard();
   // The finger that just buzzed is still over the place where the options come up
   let [canPick, pickTimer] = [false, null];
-  const pick = (n) => { if (canPick) live.send({ t: 'option', n }); };
+  const pick = (n) => { if (canPick) live.send(s.clue.reply === 'pick' ? { t: 'send', option: n } : { t: 'option', n }); };
   const options = makeOptions(pick);
   const clue = makeClue(live, { onpick: pick, canPick: () => canPick, onspot: (x, y) => live.send({ t: 'spot', x, y }) });
   const scores = makeScores();
@@ -223,18 +238,22 @@ export async function play(app, code) {
       else board.set(boardData(s));
       const now = s.phase === 'over' ? results.el : s.phase === 'clue' ? clue.el : board.el;
       if (stage.firstChild !== now) stage.replaceChildren(now);
-      const picking = myTurn(s, 'choice');
+      const picking = mayPick(s);
       if (!picking) { clearTimeout(pickTimer); [canPick, pickTimer] = [false, null]; } else pickTimer ??= setTimeout(() => { canPick = true; render(); }, 450);
       clue.update(s);
       const x = s.clue;
       const inFinal = x?.kind === 'final' && !x.asks && x.type !== 'slides' && s.final;
-      options.set(optionData(s, picking ? 'Your turn! Pick one' : '', canPick));
+      const all = x?.reply === 'pick';
+      options.set(optionData(s, !picking ? (all && x.stage === 'question' ? 'Get ready to pick' : '') : !all ? 'Your turn! Pick one' : myPick(s) === undefined ? 'Pick one' : 'Picked. You can still change it', canPick));
+      endOfTime(x?.timer ? x.timer.ends : Infinity, () => { if (x.timer) flush(); });
       options.el.hidden = !x?.options;
       side.classList.toggle('picking', picking);
       const mine = inFinal && s.final.sheets[myId(s)];
-      final.el.hidden = !mine || x.stage === 'loading';
+      const daily = x?.daily && x.stage === 'wager' && x.daily.contestant === myId(s);
+      final.el.hidden = !daily && (!mine || x.stage === 'loading');
+      if (daily) final.set({ stage: 'wager', daily: true, least: 1, most: x.daily.most, wager: x.daily.wager });
       if (mine) final.set(x.stage === 'wager' ? { stage: 'wager', least: s.final.least, most: s.final.most, wager: mine.wager } : { seq: x.seq, locked: x.stage !== 'writing', ...(x.stage === 'writing' ? { answer: s.settings.teams ? undefined : '' } : { answer: mine.answer }) });
-      const sends = Boolean(x?.reply) && !inFinal;
+      const sends = Boolean(x?.reply) && !inFinal && !all;
       const sorts = x?.reply === 'order';
       reply.el.hidden = !sends || sorts || x.stage === 'loading';
       if (!sorts || x.stage === 'loading' || (inFinal && (!mine || x.stage === 'wager' || mine.share !== undefined))) { sorter.update(null); if (inFinal && sorts && x.stage !== 'wager') final.el.hidden = true; }
@@ -242,7 +261,7 @@ export async function play(app, code) {
         note: x.stage !== 'writing' ? (mine.order ? 'Answers are in.' : 'Time’s up. You didn’t send an order.') : !x.items ? 'The list comes up with the question.' : mine.order ? 'It’s sent each time you move something. The others can’t see it.' : 'Drag them, first to last.' }); }
       sent.el.hidden = !sends;
       if (sends && x.stage !== 'loading') { showReply(x); sent.set(sentRows(s, true)); }
-      buzzer.hidden = Boolean(inFinal) || sends || picking;
+      buzzer.hidden = Boolean(inFinal) || sends || picking || all || Boolean(daily);
       hand.el.hidden = Boolean(inFinal);
       hand.set({ hand: s.hand, cards: s.cards, choices: choices(), clueUp: Boolean(x?.asks) && x.stage !== 'answer' });
       sheets.set(sheetRows(s, false));

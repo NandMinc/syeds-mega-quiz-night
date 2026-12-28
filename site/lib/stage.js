@@ -1,6 +1,6 @@
 // What the host and the players both see: the board, the clue being played, and the scores.
 import { compareOrder } from '/shared/board.js';
-import { h, region, score, themeSwitch, toast } from './dom.js';
+import { h, paint, region, score, themeSwitch, toast } from './dom.js';
 import { alarm } from './live.js';
 import { thing } from './order.js';
 import { getVolume, makeSlide, setVolume } from './slide.js';
@@ -13,13 +13,13 @@ export const playerName = (s, id) => s.players.find((p) => p.id === id)?.name ??
 export function makeBoard(onpick = null) {
   return region('div.board', ({ board, columns, rows }) => {
     const size = Math.max(columns, 1);
-    const head = board.map((category, c) => h('div.board-head', { class: `hue-${c}` }, h('span', {}, category.name || `Category ${c + 1}`)));
+    const head = board.map((category, c) => h('div.board-head', paint(category.color ?? c), h('span', {}, category.name || `Category ${c + 1}`)));
     const cells = Array.from({ length: rows }, (_, r) => board.map((category, c) => {
       const { value, used, empty } = category.clues[r];
       const label = `${category.name || `Category ${c + 1}`} for ${value}`;
       const face = h('span', {}, String(value));
       if (used || empty) return h(onpick && used ? 'button.tile.gone' : 'div.tile.gone', { title: onpick && used ? 'Played. Click to put it back' : '', 'aria-label': `${label}, ${used ? 'played' : 'empty'}`, onclick: onpick && used ? () => onpick(c, r, true) : null }, face);
-      return h(onpick ? 'button.tile' : 'div.tile', { class: `hue-${c}`, 'aria-label': label, onclick: onpick ? () => onpick(c, r, false) : null }, face);
+      return h(onpick ? 'button.tile' : 'div.tile', { ...paint(category.color ?? c), 'aria-label': label, onclick: onpick ? () => onpick(c, r, false) : null }, face);
     }));
     const grid = h('div.board-grid', {}, head, cells);
     grid.style.setProperty('--columns', size);
@@ -34,22 +34,30 @@ export const stakeOf = (s, id) => s.clue?.value ?? s.final?.sheets[id]?.wager ??
 export const myId = (s) => { const me = s.players.find((p) => p.id === s.you); return me ? (s.settings.teams ? me.team : me.id) : null; };
 /** Whether this page's player buzzed first and now picks an option ('choice') or a spot ('spot'). */
 export const myTurn = (s, after) => Boolean(s.you) && s.clue?.stage === 'buzzed' && s.clue.after === after && s.clue.buzz.player === s.you;
+/** Whether they can press an option now: after buzzing, or with everyone else. */
+export const mayPick = (s) => myTurn(s, 'choice') || (Boolean(s.you) && s.clue?.reply === 'pick' && s.clue.stage === 'sending' && myId(s) !== null && !s.clue.blocked?.includes(myId(s)));
+/** The one they, or their team, have picked with everyone else. */
+export const myPick = (s) => (s.clue?.reply === 'pick' ? s.clue.sent.findLast((x) => x.contestant === myId(s))?.option : undefined);
 const optionName = (x) => x.name || `Option ${x.id + 1}`;
-const optionLook = (clue, x) => (x.right ? 'right' : clue.pick === x.id ? 'picked' : clue.tried?.includes(x.id) ? 'tried' : '');
+const optionLook = (clue, x, mine) => (x.right ? 'right' : clue.pick === x.id || mine === x.id ? 'picked' : clue.tried?.includes(x.id) ? 'tried' : '');
 /** The options beside the slide. `onpick(id)` is for players, who can press them when it's their turn. */
 export const makeOptions = (onpick = null) => region('section.options', (d) => d.options && [d.title && h('h2', {}, d.title), h('ol', { class: d.options.every((x) => x.file) ? 'pictures' : '' }, d.options.map((x) => h('li', {}, h(onpick ? 'button.option' : 'div.option', { class: [x.look, x.file ? 'pictured' : ''].join(' '), disabled: onpick ? !d.mine || x.look === 'tried' : null, 'data-keep': `option ${x.id}`, onclick: onpick && (() => onpick(x.id)) },
   x.file && h('img', { src: `/media/${x.file}`, alt: x.name ? '' : optionName(x), draggable: false }), x.name && h('span', {}, x.name), x.note && h('small', {}, x.note)))))]);
 export function optionData(s, title = '', canPick = true) {
   const { clue } = s;
   if (!clue?.options) return { options: null };
-  return { title, mine: myTurn(s, 'choice') && canPick, options: clue.options.map((x) => { const look = optionLook(clue, x); return { ...x, look, note: { right: 'Right', picked: 'Picked', tried: 'Wrong' }[look] }; }) };
+  const mine = myPick(s);
+  // Once the answer is out, how many picked each
+  const count = (x) => (clue.reply === 'pick' && (s.host || clue.stage === 'answer') && clue.sent.length ? clue.sent.filter((y) => y.option === x.id).length : null);
+  return { title, mine: mayPick(s) && canPick, options: clue.options.map((x) => { const look = optionLook(clue, x, mine); const n = count(x); return { ...x, look, note: [{ right: 'Right', picked: 'Picked', tried: 'Wrong' }[look], n !== null && String(n)].filter(Boolean).join(' · ') }; }) };
 }
 
 /**
  * The open clue. It loads behind a cover, and the cover comes off at the same moment for everyone.
- * `onpick(id)` and `onspot(x, y)` are for players: pressing an option's picture on the slide, or a place on it.
+ * `onpick(id)` and `onspot(x, y)` are for players: pressing an option's picture on the slide, or a place on it. `onplay(action)` is
+ * for the host: pressing the slide plays or pauses what's on it, for everyone.
  */
-export function makeClue(live, { onpick = null, canPick = () => true, onspot = null } = {}) {
+export function makeClue(live, { onpick = null, canPick = () => true, onspot = null, onplay = null } = {}) {
   const cover = h('div.cover');
   const holder = h('div.slide-holder');
   // Over the slide: options that are pictures on it, and the spots people clicked
@@ -63,6 +71,35 @@ export function makeClue(live, { onpick = null, canPick = () => true, onspot = n
   });
   const sheet = h('div.slide-sheet', {}, holder, pad.el);
   const view = h('div.slide-view', {}, sheet);
+  const start = onplay && h('button.play-over', { type: 'button', hidden: true, 'aria-label': 'Play, for everyone', title: 'Play, for everyone' });
+  let action = null; // what pressing the slide does for the host: 'next', 'play', 'pause' or nothing
+  if (onplay) {
+    sheet.append(start);
+    sheet.addEventListener('click', (event) => {
+      if (!action || event.target.closest('.unblock, .needs-tap')) return;
+      onplay(action === 'pause' && [...holder.querySelectorAll('video, audio')].some((x) => x.ended) ? 'restart' : action);
+    });
+  }
+  function drawPlay({ clue }) {
+    if (!onplay) return;
+    action = clue.stage === 'loading' ? null : clue.next === 'play' && !['buzzed'].includes(clue.stage) ? 'next' : clue.media ? (clue.media.playing ? 'pause' : 'play') : null;
+    sheet.classList.toggle('playable', Boolean(action));
+    start.hidden = !action || action === 'pause';
+    if (start.hidden) return;
+    const media = holder.querySelector('.slide-media:has(.av)')?.getBoundingClientRect();
+    const box = sheet.getBoundingClientRect();
+    if (media?.width && box.width) Object.assign(start.style, { left: `${((media.left + media.width / 2 - box.left) / box.width) * 100}%`, top: `${((media.top + media.height / 2 - box.top) / box.height) * 100}%` });
+  }
+  const clock = h('span.clock', { hidden: true, role: 'timer' });
+  let ticking = null;
+  function drawClock(timer) {
+    clearInterval(ticking);
+    clock.hidden = !timer;
+    if (!timer) return;
+    const tick = () => { const left = Math.max(0, Math.min(timer.total, timer.ends - live.now())); clock.textContent = left > 60_000 ? `${Math.floor(Math.ceil(left / 1000) / 60)}:${String(Math.ceil(left / 1000) % 60).padStart(2, '0')}` : String(Math.ceil(left / 1000)); clock.classList.toggle('last', left <= 5000); clock.style.setProperty('--left', left / timer.total); };
+    tick();
+    ticking = setInterval(tick, 200);
+  }
   const zoom = h('button.button.dark.zoom', { hidden: true, type: 'button', onclick: () => setZoom(!view.classList.contains('zoomed')) }, 'Zoom in');
   function setZoom(on) {
     if (on === view.classList.contains('zoomed')) return;
@@ -73,29 +110,29 @@ export function makeClue(live, { onpick = null, canPick = () => true, onspot = n
   function drawPad(s) {
     const { clue } = s;
     const up = clue.stage !== 'loading' && clue.side === 'question';
-    const pictures = up && clue.options && clue.slide.layout === 'free' ? clue.options.flatMap((x) => { const o = x.file && clue.slide.objs.find((y) => y.type === 'image' && y.media?.file === x.file); return o ? [{ id: x.id, name: optionName(x), look: optionLook(clue, x), x: o.x, y: o.y, w: o.w, h: o.h, r: o.r ?? 0 }] : []; }) : [];
+    const pictures = up && clue.options && clue.slide.layout === 'free' ? clue.options.flatMap((x) => { const o = x.file && clue.slide.objs.find((y) => y.type === 'image' && y.media?.file === x.file); return o ? [{ id: x.id, name: optionName(x), look: optionLook(clue, x, myPick(s)), x: o.x, y: o.y, w: o.w, h: o.h, r: o.r ?? 0 }] : []; }) : [];
     const spots = up ? (clue.spots ?? []).filter((x) => x.n === (clue.n ?? 0)).map((x) => ({ x: x.x, y: x.y, name: playerName(s, x.player), color: contestants(s).find((y) => y.id === x.contestant)?.color ?? 0, look: x.right === undefined ? 'now' : x.right ? 'right' : 'tried' })) : [];
-    pad.set({ mine: Boolean(onpick) && myTurn(s, 'choice') && canPick(), pictures, spots });
+    pad.set({ mine: Boolean(onpick) && mayPick(s) && canPick(), pictures, spots });
     pad.el.classList.toggle('live', up && Boolean(onspot) && myTurn(s, 'spot'));
     zoom.hidden = !onspot || !up || clue.after !== 'spot';
     if (zoom.hidden) setZoom(false);
   }
   const ribbon = region('div.ribbon-place', (r) => r && h('div.ribbon', { class: r.kind }, h('strong', {}, r.text), r.more && h('span', {}, r.more)));
-  const head = region('div.clue-head', (d) => [d.value !== null && h('span.clue-value', { class: `hue-${d.c}` }, d.own ? `Your wager: ${d.value}` : String(d.value)), h('span.clue-category', {}, d.category || `Category ${d.c + 1}`), d.answer && h('span.clue-side', {}, 'Answer')]);
-  const el = h('div.clue', {}, head.el, h('div.slide-frame', {}, view, cover), zoom, ribbon.el);
+  const head = region('div.clue-head', (d) => [d.value !== null && h('span.clue-value', paint(d.hue), d.own ? `Your wager: ${d.value}` : String(d.value)), h('span.clue-category', {}, d.category || `Category ${d.c + 1}`), d.answer && h('span.clue-side', {}, 'Answer')]);
+  const el = h('div.clue', {}, h('div.clue-top', {}, head.el, clock), h('div.slide-frame', {}, view, cover), zoom, ribbon.el);
   const uncover = alarm(live);
   let shown = null;
-  const waiting = (clue, big, small) => { cover.replaceChildren(h('span.cover-value', { class: String(big).length > 7 ? 'long' : '' }, String(big)), h('span', {}, small)); cover.className = `cover hue-${clue.c ?? 1}`; cover.hidden = false; };
+  const waiting = (clue, big, small) => { cover.replaceChildren(h('span.cover-value', { class: String(big).length > 7 ? 'long' : '' }, String(big)), h('span', {}, small)); const look = paint(clue.hue ?? 1); cover.className = `cover ${look.class}`; cover.style.cssText = look.style ?? ''; cover.hidden = false; };
 
-  function clear() { shown?.slide.destroy(); shown = null; }
+  function clear() { shown?.slide.destroy(); shown = null; clearInterval(ticking); clock.hidden = true; }
   return {
     el, clear,
     update(s) {
       const { clue } = s;
       if (!clue) return clear();
       const own = clue.kind === 'final' && clue.type === 'question' && clue.value === null && !s.host ? s.final?.sheets[myId(s)]?.wager : null;
-      head.set({ c: clue.c ?? 1, value: clue.value ?? own ?? null, own: Boolean(own), category: clue.category, answer: clue.side === 'answer' });
-      if (clue.stage === 'wager') { clear(); ribbon.set(null); zoom.hidden = true; pad.set({ pictures: [], spots: [] }); return waiting(clue, clue.category, 'Make your wager'); }
+      head.set({ c: clue.c ?? 1, hue: clue.hue ?? 1, value: clue.value ?? own ?? null, own: Boolean(own), category: clue.category, answer: clue.side === 'answer' });
+      if (clue.stage === 'wager') { clear(); ribbon.set(null); zoom.hidden = true; pad.set({ pictures: [], spots: [] }); drawClock(clue.timer); const { daily } = clue; return daily ? waiting(clue, 'Daily Double', daily.contestant === null ? 'Who plays it?' : daily.wager === null ? `${nameOf(s, daily.contestant)} makes a wager` : `${nameOf(s, daily.contestant)} wagers ${daily.wager}`) : waiting(clue, clue.category, 'Make your wager'); }
       const id = `${clue.seq} ${clue.side} ${clue.n ?? 0}`;
       if (shown?.id !== id) {
         clear();
@@ -110,6 +147,8 @@ export function makeClue(live, { onpick = null, canPick = () => true, onspot = n
       }
       shown.slide.update(clue.slide);
       drawPad(s);
+      drawClock(clue.timer);
+      drawPlay(s);
       if (clue.stage === 'loading') return;
       // Later clues' covers come off with this same alarm, so an old one can't uncover a new clue
       uncover(clue.showAt, () => { cover.hidden = true; });
@@ -117,8 +156,10 @@ export function makeClue(live, { onpick = null, canPick = () => true, onspot = n
       const order = clue.order.slice(1, 4).map((p) => `${playerName(s, p.player)} +${((p.ms - clue.order[0].ms) / 1000).toFixed(2)}s`).join('   ');
       if (clue.stage === 'buzzed') {
         const team = s.settings.teams ? ` for ${nameOf(s, clue.buzz.contestant)}` : '';
-        ribbon.set({ kind: 'buzzed', text: clue.pick !== undefined && clue.options ? `${playerName(s, clue.buzz.player)} picked ${optionName(clue.options[clue.pick])}` : `${playerName(s, clue.buzz.player)} buzzed${team}`, more: order });
-      } else if (clue.result) {
+        ribbon.set({ kind: 'buzzed', text: clue.daily && clue.pick === undefined ? `Daily Double: ${nameOf(s, clue.buzz.contestant)} answers` : clue.pick !== undefined && clue.options ? `${playerName(s, clue.buzz.player)} picked ${optionName(clue.options[clue.pick])}` : `${playerName(s, clue.buzz.player)} buzzed${team}`, more: order });
+      } else if (clue.timeUp && clue.stage === 'question') ribbon.set({ kind: '', text: 'Time’s up', more: '' });
+      else if (clue.target !== undefined && clue.stage === 'answer') ribbon.set({ kind: 'right', text: `The number was ${score(clue.target)}`, more: '' });
+      else if (clue.result) {
         const { right, points, contestant } = clue.result;
         const over = clue.stage === 'answer' && !right;
         ribbon.set(over ? null : { kind: right ? 'right' : 'wrong', text: `${[contestant, ...(clue.result.along ?? [])].map((id) => nameOf(s, id)).join(' & ')} ${right ? 'got it' : 'missed'}`, more: points ? `${points > 0 ? '+' : '−'}${Math.abs(points)}` : '' });
@@ -173,7 +214,7 @@ export const makeSent = (onmark = null) => region('ol.sheets.sent', ({ rows, pay
     !onmark && x.share !== undefined && h('small', {}, x.points ? `${x.points > 0 ? '+' : '−'}${score(Math.abs(x.points))}` : 'No points')),
   onmark && h('div.sent-marks', {}, marks([[1, 'Full'], [0.5, 'Half'], [0, 'None'], [-1, 'Wrong']], pays).map(([share, name]) => h('button.button.dark', { 'aria-pressed': String(x.share === share), 'data-keep': `${x.n} ${share}`, onclick: () => onmark(x.n, share) }, h('span', {}, name), h('small', {}, `${share > 0 ? '+' : share < 0 ? '−' : ''}${score(Math.round(x.stake * Math.abs(share)))}`)))))));
 /** `mine`: leave out a player's own answer while they can still change it, as they have it in front of them. */
-export const sentRows = (s, mine = false) => ({ pays: s.clue?.pays, rows: (s.clue?.sent ?? []).filter((x) => !mine || x.share !== undefined || s.clue.stage === 'answer').map((x) => { const who = contestants(s).find((y) => y.id === x.contestant); return { ...x, stake: stakeOf(s, x.contestant), sorted: sortedBy(s, x.order), name: `${who?.name ?? 'Someone'}${s.settings.teams ? ` (${playerName(s, x.player)})` : ''}`, color: who?.color ?? 0 }; }) });
+export const sentRows = (s, mine = false) => ({ pays: s.clue?.pays, rows: (s.clue?.sent ?? []).filter((x) => !mine || x.share !== undefined || s.clue.stage === 'answer').map((x) => { const who = contestants(s).find((y) => y.id === x.contestant); return { ...x, ...(x.option !== undefined && { text: optionName(s.clue.options[x.option]) }), stake: stakeOf(s, x.contestant), sorted: sortedBy(s, x.order), name: `${who?.name ?? 'Someone'}${s.settings.teams ? ` (${playerName(s, x.player)})` : ''}`, color: who?.color ?? 0 }; }) });
 /** Shows what just happened (dice, gimmicks), but not what happened before the page opened. */
 export function makeNews() {
   let seen = null;

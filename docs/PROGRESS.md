@@ -18,6 +18,7 @@
 - In WebKit, a "Refused to apply a stylesheet" warning comes from Playwright's screenshots, not from the site.
 
 ## Log (last ~10; older entries go to docs/archive/)
+- 2026-12-27 [Nathan's Claude]: Everyone picks, closest number, Daily Doubles, countdown, copy and paste questions, results, category colours, see it as a player, all slides in the simple editor (#14).
 - 2026-12-27 [Nathan's Claude]: Title page, multiple choice, click a spot, take back a right or wrong, a final made of steps, one set of sizes (#14).
 - 2026-12-27 [Nathan's Claude]: Answers by putting things in order (#12).
 - 2026-12-27 [Nathan's Claude]: Rules slides, several boards, a final question, gimmicks, points by hand (#8), PowerPoint and Google Slides import (#9), light and dark, sound from links (#10).

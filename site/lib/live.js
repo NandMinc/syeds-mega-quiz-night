@@ -65,6 +65,7 @@ export function alarm(live) {
   let timer;
   return (at, work) => {
     clearTimeout(timer);
+    if (at === Infinity) return;
     const wait = at - live.now();
     if (wait <= 0) work(); else timer = setTimeout(work, wait);
   };

@@ -105,10 +105,10 @@ export function createApp({ config, store, media, rooms }) {
     if (is('GET', /^\/api\/boards$/)) {
       return json({
         games: rooms.hostedBy(user.id),
-        boards: store.boards(user.id).map(({ id, title, changed, board }) => {
+        boards: store.boards(user.id).map(({ id, title, changed, games, board }) => {
           const [{ categories }] = board.rounds;
           const all = board.rounds.flatMap((r) => r.categories.flatMap((c) => c.clues));
-          return { id, title, changed, categories: categories.map((c) => c.name), rows: categories[0].clues.length, filled: categories.map((c) => c.clues.map(isPlayable)), boards: board.rounds.length, written: all.filter(isPlayable).length, questions: all.length, final: stepsToPlay(board.final).length > 0 };
+          return { id, title, changed, games, categories: categories.map((c) => c.name), colors: categories.map((c, n) => c.color ?? n), rows: categories[0].clues.length, filled: categories.map((c) => c.clues.map(isPlayable)), boards: board.rounds.length, written: all.filter(isPlayable).length, questions: all.length, final: stepsToPlay(board.final).length > 0 };
         }),
       });
     }
@@ -141,6 +141,11 @@ export function createApp({ config, store, media, rooms }) {
         return json({});
       }
     }
+    if ((match = is('GET', /^\/api\/boards\/([\w-]{16})\/results$/))) return json({ results: store.results(user.id, match[1]) });
+    if ((match = is('DELETE', /^\/api\/results\/([\w-]{36})$/))) {
+      if (!store.deleteResult(user.id, match[1])) throw problem('That game is gone.', 404);
+      return json({});
+    }
     if (is('POST', /^\/api\/media$/)) return json(await media.save(user.id, request), 201);
     if (is('POST', /^\/api\/media\/link$/)) {
       const { url } = await readJson(request);
@@ -160,7 +165,7 @@ export function createApp({ config, store, media, rooms }) {
       const found = store.board(user.id, String(id));
       if (!found) throw problem('That board is gone.', 404);
       if (!found.board.rounds.some((r) => r.categories.some((c) => c.clues.some(isPlayable)))) throw problem('Write at least one question first.');
-      return json({ code: rooms.create(user.id, found.board) }, 201);
+      return json({ code: rooms.create(user.id, found.board, found.id) }, 201);
     }
     if ((match = is('DELETE', /^\/api\/games\/([A-Za-z]{4})$/))) { rooms.end(match[1], user.id); return json({}); }
     throw problem('Not found.', 404);

@@ -2,7 +2,7 @@
 // It works on a copy of the clue's slides, and writes it back after each change. A simple slide that isn't changed stays simple.
 import { emptySlide, fitMedia, setSlides, slidesOf } from '/shared/board.js';
 import { atStep, BG, FONTS, GRADIENTS, MOST, parasOf, SHAPES, SHEET, stepsOf, wordsOf } from '/shared/free.js';
-import { ask, h, toast } from '../lib/dom.js';
+import { ask, h, paint, toast } from '../lib/dom.js';
 import { drawWords, makeSheet } from '../lib/free.js';
 import { makeSlide } from '../lib/slide.js';
 import { ACCEPT, fromLink, upload } from '../lib/upload.js';
@@ -90,7 +90,7 @@ const loadStyles = () => styles ??= new Promise((done, fail) => {
 });
 
 /** `only` is a name when there's just one row of slides, without an answer. Resolves once it's closed. `changed()` is called after each change to `clue`, and `saved` shows whether that's saved. */
-export async function openAdvanced({ clue, side: startSide, only = null, hue, title, saved, changed }) {
+export async function openAdvanced({ clue, side: startSide, n: startAt = 0, only = null, hue, title, saved, changed }) {
   await loadStyles();
   const SIDES = only ? ['question'] : ['question', 'answer'];
   const leaving = new AbortController();
@@ -105,7 +105,7 @@ export async function openAdvanced({ clue, side: startSide, only = null, hue, ti
   })]));
   let last = JSON.stringify(doc);
   let [undos, redos] = [[], []];
-  const cur = { side: startSide, n: 0 };
+  const cur = { side: startSide, n: startAt };
   let [sel, editing, picked, brush] = [[], null, null, null]; // `picked`: the words selected in the box being written in
   let [snapping, gridOn, zoom, scale] = [true, false, 0, 1];
   const slides = () => doc[cur.side];
@@ -164,7 +164,7 @@ export async function openAdvanced({ clue, side: startSide, only = null, hue, ti
   const busy = h('span.adv-busy', { role: 'status' });
   const notes = h('textarea', { maxLength: MOST.notes, placeholder: 'Notes for the host. Players never see these', 'aria-label': 'Host notes', oninput() { slide().notes = this.value; }, onchange: () => commit() });
   const dialog = h('dialog.adv', { oncancel: (e) => { if (e.target === dialog) e.preventDefault(); } },
-    h('header', { class: `hue-${hue}` }, h('strong', {}, title), saved, busy, h('div.row', {}, h('button.button', { onclick: () => show() }, 'Show as players see it'), h('button.button.ink', { onclick: () => dialog.close() }, 'Done'))),
+    h('header', paint(hue), h('strong', {}, title), saved, busy, h('div.row', {}, h('button.button', { onclick: () => show() }, 'Show as players see it'), h('button.button.ink', { onclick: () => dialog.close() }, 'Done'))),
     menus, bar, h('div.adv-work', {}, strip, h('div.adv-middle', {}, desk, h('div.adv-notes', {}, notes)), panel));
 
   let [sheet, drawn] = [null, null];
