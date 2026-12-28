@@ -33,21 +33,47 @@ export async function sendPicture(code, key, blob) {
   return result.file;
 }
 
-/** Resolves to { kind, file }, or to null when stopped through `signal`. `progress` gets a percentage. */
-export function upload(file, { progress = () => {}, signal } = {}) {
-  return new Promise((done, fail) => {
-    if (file.size > MAX_MB * 1e6) throw new Error(`That file is too big. The most is ${MAX_MB} MB.`);
+export const WAITS = [1, 2, 4, 8, 15, 20]; // seconds before each new try
+/** Whether sending again may help: no reply, one from the network in between, or an earlier try the server hasn't given up on yet. */
+export const mayPass = (status, said) => status === 0 || status === 429 || status >= 500 || (status !== 201 && !said);
+
+function sendOnce(file, progress, signal) {
+  return new Promise((done) => {
     const request = new XMLHttpRequest(); // fetch can't tell how far an upload is
+    const stop = () => request.abort();
+    const end = (result) => { signal?.removeEventListener('abort', stop); done(result); };
     request.open('POST', '/api/media');
     request.upload.onprogress = (e) => { if (e.lengthComputable) progress(Math.round((e.loaded / e.total) * 100)); };
     request.onload = () => {
       let result = {};
-      try { result = JSON.parse(request.responseText); } catch { /* shown below */ }
-      if (request.status === 201) done({ kind: result.kind, file: result.file }); else fail(new Error(result.error ?? 'The upload didn’t work.'));
+      try { result = JSON.parse(request.responseText) ?? {}; } catch { /* a page from the network in between */ }
+      end({ status: request.status, result });
     };
-    request.onerror = () => fail(new Error('The upload didn’t work. Check your connection.'));
-    request.onabort = () => done(null);
-    signal?.addEventListener('abort', () => request.abort());
-    request.send(file);
+    request.onerror = () => end({ status: 0, result: {} });
+    request.onabort = () => end(null);
+    signal?.addEventListener('abort', stop);
+    if (signal?.aborted) end(null); else request.send(file);
   });
+}
+const pause = (seconds, signal) => new Promise((done) => {
+  const timer = setTimeout(done, seconds * 1000);
+  signal?.addEventListener('abort', () => { clearTimeout(timer); done(); }, { once: true });
+});
+
+/**
+ * Resolves to { kind, file }, or to null when stopped through `signal`. `progress` gets a percentage. An upload that gets cut off is
+ * sent again a few times; `again` is called before each wait.
+ */
+export async function upload(file, { progress = () => {}, again = () => {}, signal } = {}) {
+  if (file.size > MAX_MB * 1e6) throw new Error(`That file is too big. The most is ${MAX_MB} MB.`);
+  for (let tries = 0; ; tries++) {
+    const got = await sendOnce(file, progress, signal);
+    if (!got || signal?.aborted) return null;
+    const { status, result } = got;
+    if (status === 201 && result.file) return { kind: result.kind, file: result.file };
+    if (tries >= WAITS.length || !mayPass(status, result.error)) throw new Error(result.error ?? (status ? `The upload didn’t work (${status}).` : 'The upload didn’t work. Check your connection.'));
+    again();
+    await pause(WAITS[tries], signal);
+    if (signal?.aborted) return null;
+  }
 }
