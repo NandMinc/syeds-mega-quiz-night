@@ -106,6 +106,9 @@ describe('a whole game', () => {
     assert.equal(bob.state.final.sheets[ann.state.you], undefined);
     host.send('onward');
     await ann.until((s) => s.clue?.stage === 'writing');
+    const long = 'ポケモン\n'.repeat(400); // 2000 characters, over 5 KB on the way
+    ann.send('write', { text: long });
+    await host.until((s) => s.final.sheets[ann.state.you].answer === long, 'the long list');
     ann.send('write', { text: 'mine' });
     await host.until((s) => s.final.sheets[ann.state.you].answer === 'mine');
     host.send('lockFinal', { locked: true });

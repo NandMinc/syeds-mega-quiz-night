@@ -15,7 +15,14 @@ export function setVolume(value) {
 }
 
 const once = (el, event) => new Promise((done) => { el.addEventListener(event, done, { once: true }); });
-const textSize = (text) => { const n = text.length + (text.split('\n').length - 1) * 25; return n <= 40 ? 'xl' : n <= 110 ? 'l' : n <= 240 ? 'm' : 's'; };
+const textSize = (text) => { const n = text.length + (text.split('\n').length - 1) * 25; return n <= 40 ? 'xl' : n <= 110 ? 'l' : n <= 240 ? 'm' : n <= 700 ? 's' : 'xs'; };
+/** A long list of short lines goes in columns, so all of it is on the slide at once. */
+function setColumns(text, words) {
+  const lines = words.trim().split('\n');
+  const columns = lines.length > 15 && lines.every((x) => x.length <= 28) ? (lines.length <= 44 ? 2 : 3) : 1;
+  text.style.columnCount = columns > 1 ? columns : '';
+  if (columns > 1) text.dataset.size = lines.length <= 30 ? 's' : 'xs';
+}
 
 /**
  * `controls` shows the player's own buttons, for the editor. Otherwise `follow` keeps it where everyone else is.
@@ -24,7 +31,7 @@ const textSize = (text) => { const n = text.length + (text.split('\n').length - 
 export function makeSlide(slide, { controls = false } = {}) {
   if (slide.layout === 'free') return makeFree(slide, (media) => makeMedia(media, controls));
   const text = h('div.slide-text');
-  const setText = (words) => { text.textContent = words; text.dataset.size = textSize(words); el.classList.toggle('no-text', !words.trim()); };
+  const setText = (words) => { text.textContent = words; text.dataset.size = textSize(words); if (!slide.media) setColumns(text, words); el.classList.toggle('no-text', !words.trim()); };
   const el = h('div.slide', { class: `layout-${slide.layout}` });
   const player = slide.media && makeMedia(slide.media, controls);
   setText(slide.text);

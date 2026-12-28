@@ -1,11 +1,11 @@
 // The rules of a game, as plain functions on one plain object: no sockets, no timers, no clock (rooms.js has those).
 // Whoever answers and scores is a "contestant": a team when teams are on, or else a player.
-import { AFTER_BUZZ, compareOrder, emptySlide, isEmptySlide, isPlayable, itemsOf, LISTS, mediaOf, NUMBERS, readFinal, readNumber, REPLIES, roundName, slidesOf, slideWords, stepsToPlay } from '../shared/board.js';
+import { AFTER_BUZZ, compareOrder, emptySlide, isEmptySlide, isPlayable, itemsOf, LIMITS as BOARD, LISTS, mediaOf, NUMBERS, readFinal, readNumber, REPLIES, roundName, slidesOf, slideWords, stepsToPlay } from '../shared/board.js';
 import { EFFECTS, isUsable, needsClue, needsTarget } from '../shared/cards.js';
 import { atStep, startOf, stepsOf } from '../shared/free.js';
 import { problem } from './problem.js';
 
-export const LIMITS = { players: 40, teams: 8, name: 20, answer: 300, reply: 500, pictures: 4 };
+export const LIMITS = { players: 40, teams: 8, name: 20, answer: BOARD.answer, reply: BOARD.answer, pictures: 4 };
 export const COLORS = 8;
 
 export function cleanName(name) {

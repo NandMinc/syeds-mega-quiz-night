@@ -25,7 +25,7 @@
 import { cleanCards } from './cards.js';
 import { cleanFree, freeWords, isEmptyFree, MOST } from './free.js';
 
-export const LIMITS = { title: 80, category: 60, text: 600, categories: 8, rows: 8, value: 100_000, rounds: 4, cap: 1_000_000, items: 15, item: 60, option: 120, steps: 12, pays: 10, percent: 1000, time: 600, number: 1e12 };
+export const LIMITS = { title: 80, category: 60, text: 2000, answer: 2000, categories: 8, rows: 8, value: 100_000, rounds: 4, cap: 1_000_000, items: 15, item: 60, option: 120, steps: 12, pays: 10, percent: 1000, time: 600, number: 1e12 };
 
 /** The slide layouts, and the media each can hold. */
 export const LAYOUTS = {
