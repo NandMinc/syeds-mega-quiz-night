@@ -6,7 +6,7 @@ import { ask, h, paint, toast } from '../lib/dom.js';
 import { drawWords, makeSheet } from '../lib/free.js';
 import { makeSlide } from '../lib/slide.js';
 import { ACCEPT, fromLink, upload } from '../lib/upload.js';
-import { between, readWords, restyle, selectWords, splice } from '../lib/words.js';
+import { between, numberLines, readWords, restyle, selectWords, splice, stillTogether, withAbove } from '../lib/words.js';
 
 const { w: W, h: H } = SHEET;
 const SIZES = [18, 24, 28, 32, 40, 48, 56, 64, 80, 96, 120, 160];
@@ -62,10 +62,7 @@ const KINDS = { image: ['image'], video: ['video', 'youtube'], audio: ['audio', 
 const byLines = (o) => Boolean(o.paras?.some((p) => p.step));
 const countLines = (o) => (o.paras ?? []).filter((p) => wordsOf([p]).trim()).length;
 /** Lines come in one click after another: from click 1, or after the box itself if that comes in by a click. */
-function numberLines(o, on = true) {
-  let n = o.step;
-  o.paras = o.paras.map(({ step, ...p }, i) => { if (!on || !wordsOf([p]).trim() || (i === 0 && o.step)) return p; n = Math.min(MOST.steps, n + 1); return { ...p, step: n }; });
-}
+function setLines(o, together = withAbove(o.paras)) { o.paras = numberLines(o.paras, o.step, together).map((p) => (p.step > MOST.steps ? { ...p, step: MOST.steps } : p)); }
 const isBlank = (o) => (o.type === 'box' ? !wordsOf(o.paras).trim() : isMedia(o) && !o.media);
 
 /** A simple slide as an advanced one, looking about the same. */
@@ -336,11 +333,11 @@ export async function openAdvanced({ clue, side: startSide, n: startAt = 0, only
 
   let pause;
   const wordsEl = () => sheet.nodes.get(editing)?.words;
-  let linesWere = 0;
+  let linesWere = [];
   function startEdit(id, e) {
     const o = find(id);
     if (!o || o.lock) return;
-    linesWere = countLines(o);
+    linesWere = clone(o.paras ?? []);
     [sel, editing, picked] = [[id], id, null];
     const { el, words } = sheet.nodes.get(id);
     if (o.type === 'table') {
@@ -384,7 +381,7 @@ export async function openAdvanced({ clue, side: startSide, n: startAt = 0, only
     readBack();
     const node = sheet.nodes.get(editing);
     const written = find(editing);
-    if (written && byLines(written) && countLines(written) !== linesWere) numberLines(written);
+    if (written && byLines(written) && countLines(written) !== countLines({ paras: linesWere })) setLines(written, stillTogether(linesWere, written.paras));
     [editing, picked] = [null, null];
     if (node) {
       node.drawn = null; // draws it afresh from what was read
@@ -801,6 +798,40 @@ export async function openAdvanced({ clue, side: startSide, n: startAt = 0, only
 
   // Options
 
+  /** Everything that's chosen comes in at the same click: the first one any of them has, or else a new one after the rest. */
+  function asOne() {
+    endEdit();
+    const list = chosen();
+    const mine = list.map((o) => o.step).filter(Boolean);
+    const step = mine.length ? Math.min(...mine) : Math.min(MOST.steps, Math.max(0, ...stepsOf(slide())) + 1);
+    for (const o of list) {
+      const lines = byLines(o) && withAbove(o.paras);
+      o.step = step;
+      if (o.until && o.until <= step) o.until = undefined;
+      if (o.play && o.play <= step) o.play = undefined;
+      if (lines) setLines(o, lines);
+    }
+    commit();
+  }
+  function asOneNote() {
+    const steps = new Set(chosen().map((o) => o.step));
+    if (steps.size > 1) return 'Now they come in at different clicks.';
+    return chosen()[0].step ? `They come in together, on click ${chosen()[0].step}.` : 'Now they come with the slide.';
+  }
+  /** The lines of a box, each with its click, and a tick to bring it in along with the one above. */
+  function lineList(o) {
+    const together = withAbove(o.paras);
+    let first = true;
+    return h('ol.adv-lines', { 'aria-label': 'When each line comes in' }, o.paras.map((p, i) => {
+      const words = wordsOf([p]).trim();
+      if (!words) return null;
+      const top = first;
+      first = false;
+      return h('li', { class: together[i] ? 'with' : '' }, h('span', { title: words }, h('b', {}, String(p.step ?? o.step)), ` ${words}`),
+        !top && h('label.check', {}, h('input', { type: 'checkbox', checked: together[i], 'data-k': `line${i}`, onchange() { const flags = withAbove(find(o.id).paras); flags[i] = this.checked; endEdit(); setLines(find(o.id), flags); commit(); } }), 'With the one above'));
+    }));
+  }
+
   const NAMES = { box: 'Text or shape', image: 'Picture', line: 'Line', video: 'Video', audio: 'Sound', table: 'Table' };
   function drawPanel() {
     const focus = panel.contains(document.activeElement) ? document.activeElement.dataset.k : null;
@@ -822,10 +853,12 @@ export async function openAdvanced({ clue, side: startSide, n: startAt = 0, only
       one && [h('h3', {}, 'Size and place'), h('div.adv-nums', {}, num('Across', 'x'), num('Down', 'y'), num('Width', 'w', 10, 5000), num('Height', 'h', 10, 5000), num('Turn (°)', 'r', -360, 360))],
       one && o.media?.kind === 'youtube' && [h('h3', {}, 'YouTube'), h('div.adv-nums', {}, time('Start (seconds)', 'start'), time('Stop (seconds)', 'end')), !o.media.sound && h('p.hint', {}, 'YouTube shows the video’s title for a moment. If that gives the answer away, upload the video instead.')],
       h('h3', {}, 'When'),
-      choice('Appears', 'step', [[0, 'With the slide'], ...clicks()], Number, () => { for (const x of chosen()) if (byLines(x)) numberLines(x); }),
+      choice('Appears', 'step', [[0, 'With the slide'], ...clicks()], Number, () => { for (const x of chosen()) if (byLines(x)) setLines(x); }),
+      !one && [h('button.button', { 'data-k': 'as-one', onclick: asOne }, 'Bring in with one click'), h('p.hint', {}, asOneNote())],
       choice('Goes away', 'until', [['', 'Never'], ...clicks(o.step)], (v) => Number(v) || undefined),
       things.every((x) => x.type === 'video' || x.type === 'audio') && choice('Starts playing', 'play', [['', 'When it appears'], ...clicks(o.step)], (v) => Number(v) || undefined),
-      one && o.type === 'box' && h('label.check', {}, h('input', { type: 'checkbox', checked: byLines(o), 'data-k': 'lines', onchange() { const on = this.checked; endEdit(); numberLines(find(o.id), on); commit(); } }), 'Lines come in one by one'),
+      one && o.type === 'box' && h('label.check', {}, h('input', { type: 'checkbox', checked: byLines(o), 'data-k': 'lines', onchange() { const on = this.checked; endEdit(); const box = find(o.id); if (on) setLines(box, []); else box.paras = box.paras.map(({ step, ...p }) => p); commit(); } }), 'Lines come in one by one'),
+      one && o.type === 'box' && byLines(o) && lineList(o),
       h('p.hint', {}, 'In a game, the host clicks through these.'),
       h('h3', {}, 'Look'), slider('See-through', 'opacity', 0.1, 1, 0.05), check('Shadow', 'shadow'), check('Lock in place', 'lock'), one && o.type === 'table' && check('Coloured top row', 'headRow'),
       pictures && [h('h3', {}, 'Crop'), slider('Zoom', 'zoom', 1, 4, 0.05), slider('Left or right', 'px', 0, 100, 1), slider('Up or down', 'py', 0, 100, 1), choice('Frame', 'mask', [['', 'Square corners'], ['round', 'Round corners'], ['circle', 'Circle']], (v) => v || null),

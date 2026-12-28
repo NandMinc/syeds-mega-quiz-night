@@ -42,6 +42,7 @@ Friends make Jeopardy-style boards and play them together from different places,
 
 ## Clicks on a slide
 - A thing has `step` (comes in), `until` (goes) and, for clips, `play` (starts). A line of text can have its own `step`.
+  Things or lines with the same step come in together: that's all a group is, so nothing else is saved for it.
   `stepsOf` and `atStep` in `shared/free.js` work out what's seen when.
 - Players get lines still to come as filler of the same length, so the layout doesn't jump and nothing is given away.
 

@@ -46,3 +46,4 @@
   .adv { overflow: auto; } .adv-menus .hint { display: none; } .adv-work { flex: none; display: flex; flex-direction: column; } .adv-desk { flex: none; height: 62vw; min-height: 14rem; }
   .adv-strip { display: flex; align-items: center; gap: 1rem; border: 0; border-bottom: 2px solid var(--line); } .adv-strip section { display: flex; align-items: center; flex: none; } .adv-slide { width: 6.5rem; } .adv-plus { width: 2.5rem; } .adv-panel { border: 0; border-top: 2px solid var(--line); }
 }
+.adv-lines { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: none; } .adv-lines li { display: grid; gap: .1rem; padding: .4rem .6rem; border-radius: var(--round-s); background: var(--paper); } .adv-lines li.with { margin-left: 1rem; margin-top: -.2rem; } .adv-lines span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .adv-lines b { display: inline-block; min-width: 1.4em; } .adv-lines .check { font-size: var(--small); }

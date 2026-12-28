@@ -146,3 +146,29 @@ describe('text', () => {
     assert.deepEqual(readWords(el('DIV')).paras, [line()]);
   });
 });
+
+it('lines come in one by one, or together with the one above, and stay so when the text changes', async () => {
+  const { stepsOf } = await import('../shared/free.js');
+  const { numberLines, stillTogether, withAbove } = await import('../site/lib/words.js');
+  const lines = (...list) => list.map((t) => ({ list: false, runs: t ? [{ t }] : [] }));
+  const steps = (paras) => paras.map((p) => p.step ?? 0);
+  const drake = lines('I like green', '', 'Bring me a screenshot', '', 'Include the name');
+  assert.deepEqual(steps(numberLines(drake)), [1, 0, 2, 0, 3]);
+  const grouped = numberLines(drake, 0, [false, false, false, false, true]);
+  assert.deepEqual(steps(grouped), [1, 0, 2, 0, 2]);
+  assert.deepEqual(withAbove(grouped), [false, false, false, false, true]);
+  // The box itself comes at click 3, with its first line
+  assert.deepEqual(steps(numberLines(drake, 3)), [0, 0, 4, 0, 5]);
+  assert.deepEqual(steps(numberLines(lines('a', 'b', 'c'), 3, [false, true, false])), [0, 0, 4]);
+  const again = (was, now) => steps(numberLines(now, 0, stillTogether(was, now)));
+  const abc = numberLines(lines('a', 'b', 'c', 'd'), 0, [false, false, true, false]); // a, b+c, d
+  assert.deepEqual(again(abc, lines('new', 'a', 'b', 'c', 'd')), [1, 2, 3, 3, 4]);
+  assert.deepEqual(again(abc, lines('a', 'b', 'between', 'c', 'd')), [1, 2, 2, 2, 3]);
+  assert.deepEqual(again(abc, lines('a', 'b', 'c', 'd', 'end')), [1, 2, 2, 3, 4]);
+  assert.deepEqual(again(abc, lines('b', 'c', 'd')), [1, 1, 2]);
+  assert.deepEqual(again(abc, lines('a', 'd')), [1, 2]);
+  assert.deepEqual(again(abc, lines()), []);
+  // In a game they come at the same click
+  const slide = { layout: 'free', objs: [{ step: 0, paras: grouped }] };
+  assert.deepEqual(stepsOf(slide), [1, 2]);
+});
