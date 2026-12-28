@@ -5,7 +5,7 @@ import { it } from 'node:test';
 import { fetchPublic, isPublic } from '../server/link.js';
 
 registerHooks({ resolve: (name, context, next) => next(name.startsWith('/shared/') ? new URL(`..${name}`, import.meta.url).href : name, context) });
-const { itemsFrom, optionsFrom, sortDeck, wantsChoice, wantsOrder, wantsPicture, wantsSpot } = await import('../site/lib/deck.js');
+const { isWayOn, itemsFrom, optionsFrom, sortDeck, wantsChoice, wantsOrder, wantsPicture, wantsSeveral, wantsSpot } = await import('../site/lib/deck.js');
 
 const slide = (title, { links = [], words = [], tables = [], shapes = [], media = false } = {}) => ({ title, words: [title, ...words].filter(Boolean), links, tables, shapes, media });
 const number = (list) => list.map((s, i) => ({ ...s, n: i + 1 }));
@@ -36,6 +36,19 @@ it('squares can be separate shapes, and a deck can have two boards', () => {
   const { rounds } = sortDeck(deck);
   assert.equal(rounds.length, 2);
   assert.deepEqual(rounds[1].columns.map((c) => [c.name, c.cells.map((x) => x.question[0])]), [['A', [8, 10, 12]], ['B', [9, 11, 13]]]);
+});
+it('a question can lead to its answer and back to the board, with buttons under the squares', () => {
+  const square = (n, text, to) => ({ x: (n % 2) * 200, y: 100 + Math.floor(n / 2) * 100, w: 180, h: 80, text, to });
+  const board = slide('', { links: [1, 3, 5, 7, 9, 12], shapes: [{ x: 0, y: 10, w: 180, h: 60, text: 'A', to: -1 }, { x: 200, y: 10, w: 180, h: 60, text: 'B', to: -1 }, ...[1, 3, 5, 7, 14].map((to, n) => square(n, String((Math.floor(n / 2) + 1) * 100), to)), { x: 60, y: 400, w: 150, h: 60, text: 'Final round', to: 9 }, { x: 260, y: 400, w: 150, h: 60, text: 'Scores', to: 12 }] });
+  const both = (to) => slide('Q', { links: [to, 0] });
+  const back = slide('A', { links: [0] });
+  // The last question has its answer further on, after a hint
+  const deck = number([board, both(2), back, both(4), back, both(6), back, both(8), back, slide('Q', { links: [10] }), slide('A', { links: [12] }), slide(''), slide('Scores', { words: ['Team 1'], links: [0] }), back, slide('Q', { links: [15, 16, 0] }), slide('Hint', { links: [14] }), back]);
+  const plan = sortDeck(deck);
+  assert.deepEqual(plan.rounds[0].columns.map((c) => [c.name, c.cells.map((x) => [x.value, x.question, x.answer])]), [
+    ['A', [[100, [1], [2]], [200, [5], [6]], [300, [14, 15], [16]]]], ['B', [[100, [3], [4]], [200, [7], [8]], [null, [], []]]]]);
+  assert.deepEqual(plan.final, { question: [9], answer: [10] });
+  assert.deepEqual(plan.left, [11, 12, 13]);
 });
 it('without a board, slides are taken as question and answer in turn', () => {
   const plan = sortDeck(number(Array.from({ length: 7 }, (_, n) => slide(`S${n}`))));
@@ -68,8 +81,16 @@ it('finds the things to sort, and their order, on the slides', () => {
   assert.deepEqual(itemsFrom([intro], [numbered], 15).items, []);
 });
 it('knows a question that asks to sort things', () => {
-  for (const x of ['Sort these people by days watched', 'You Will have to rank them in order.', 'Put the films in the right order']) assert.equal(wantsOrder(x), true, x);
+  for (const x of ['Sort these people by days watched', 'You Will have to rank them in order.', 'Put the films in the right order', 'Organize the following films in order of length']) assert.equal(wantsOrder(x), true, x);
   for (const x of ['What rank was that monster?', 'Fate/Grand Order', 'In what order did they appear?', 'What sort of animal is this?']) assert.equal(wantsOrder(x), false, x);
+});
+it('a small button to another slide is dropped, a linked sentence or big box stays', () => {
+  assert.equal(isWayOn({ text: 'Show answer', w: 250, h: 66 }), true);
+  for (const x of [{ text: '', w: 250, h: 66 }, { text: 'Which film has this song in its opening scene?', w: 250, h: 66 }, { text: 'Big', w: 900, h: 400 }]) assert.equal(isWayOn(x), false);
+});
+it('knows a question with several right options', () => {
+  for (const x of ['Select all that apply.', 'Pick two of these']) assert.equal(wantsSeveral(x), true, x);
+  for (const x of ['Which of these is wrong?', 'Pick one']) assert.equal(wantsSeveral(x), false, x);
 });
 it('the slide a deck opens with is the title page, and rules stay rules', () => {
   const board = (at) => slide('', { links: [at, at, at, at, at], shapes: [0, 1, 2, 3, 4].map((n) => ({ x: 0, y: n * 100, w: 90, h: 80, text: String(n + 1), to: at })) });

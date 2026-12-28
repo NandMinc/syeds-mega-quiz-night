@@ -577,6 +577,7 @@ export async function openAdvanced({ clue, side: startSide, n: startAt = 0, only
     if (!got) return;
     if (got.media.kind !== 'image') return toast('That isn’t a picture.', true);
     got.s.bgMedia = got.media;
+    delete got.s.bgFit;
     commit();
   }
   listen(desk, 'dragover', (e) => { e.preventDefault(); desk.classList.add('dropping'); });

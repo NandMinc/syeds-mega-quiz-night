@@ -92,8 +92,9 @@ Friends make Jeopardy-style boards and play them together from different places,
 
 ## Importing slides
 - All in the browser (`site/lib/pptx.js`); the server only stores the media, and passes a Google Slides file through.
-- `deck.js`: a slide with 5 or more links to others is a board. A question runs from the slide its square links to, up to the first
-  that links back; the last of those is the answer. A square on its own in the last row is the final. Without a board, slides are
+- `deck.js`: a slide with 5 or more links to others is a board. A question runs from the slide its square links to, along
+  its buttons (or else slide by slide), up to the first that only links back; the last of those is the answer. A square on its own in the
+  last row is the final, and so is a “Final” button under the squares. Buttons that only change slides are dropped. Without a board, slides are
   taken in turn. The report at the end says what was guessed, left out or didn't come along.
 - Not taken over: charts, diagrams, movement, transitions, freely drawn shapes (they become rectangles). Fonts become the nearest of ours.
 

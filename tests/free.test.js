@@ -172,3 +172,12 @@ it('lines come in one by one, or together with the one above, and stay so when t
   const slide = { layout: 'free', objs: [{ step: 0, paras: grouped }] };
   assert.deepEqual(stepsOf(slide), [1, 2]);
 });
+
+it('a background picture can be pulled to the slide’s shape, and only a picture', () => {
+  const fitOf = (extra) => {
+    const board = emptyBoard('Test');
+    board.rounds[0].categories[0].clues[0].question = { layout: 'free', text: '', media: null, bg: '#000000', bgMedia: { kind: 'image', file: FILE('a', 'png') }, objs: [], notes: '', ...extra };
+    return cleanBoard(board).rounds[0].categories[0].clues[0].question.bgFit;
+  };
+  assert.deepEqual([fitOf({ bgFit: 'fill' }), fitOf({}), fitOf({ bgFit: 'x' }), fitOf({ bgFit: 'fill', bgMedia: null })], ['fill', undefined, undefined, undefined]);
+});
