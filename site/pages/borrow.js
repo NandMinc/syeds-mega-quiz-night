@@ -1,6 +1,7 @@
 // Ways to fill a board without typing: questions from another board, or a list. Opened from the editor.
 import { isPlayable, roundName, slidesOf, slideWords } from '/shared/board.js';
 import { api, h, paint, pickOne, toast, tryTo } from '../lib/dom.js';
+import { categoryLook } from '../lib/stage.js';
 import { isFree, placeCategory, placeList, readList } from '../lib/paste.js';
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -21,7 +22,7 @@ export const fromBoard = tryTo(async ({ id, now, round, done }) => {
   const add = h('button.button.primary', { onclick() { const list = [...picked].map((clue) => ({ category: '', value: null, clue })); dialog.close(); told(list.length, placeList(round, list), done); } });
   const count = () => { add.textContent = picked.size ? `Add ${plural(picked.size, 'question')}` : 'Add the ticked ones'; add.disabled = !picked.size; };
   const whole = (category) => { const lost = placeCategory(round, category); if (lost === null) return toast('This board has as many categories as fit. Remove one first.', true); dialog.close(); done(); toast(lost ? `Category added, without ${plural(lost, 'question')}: this board has fewer rows` : 'Category added'); };
-  const column = (category, c) => h('div.borrow-column', paint(category.color ?? c), h('strong', {}, category.name || `Category ${c + 1}`), h('button.button', { type: 'button', disabled: !category.clues.some(isPlayable), onclick: () => whole(category) }, 'Take all of it'),
+  const column = (category, c) => h('div.borrow-column', paint(category.color ?? c), h('strong', {}, categoryLook(category, `Category ${c + 1}`)), h('button.button', { type: 'button', disabled: !category.clues.some(isPlayable), onclick: () => whole(category) }, 'Take all of it'),
     category.clues.filter(isPlayable).map((clue) => h('label.tick', {}, h('input', { type: 'checkbox', onchange() { if (this.checked) picked.add(clue); else picked.delete(clue); count(); } }), h('span', {}, h('b', {}, String(clue.value)), ` ${slidesOf(clue, 'question').map(slideWords).find(Boolean) || 'A slide'}`))));
   const dialog = h('dialog.places.borrow', { onclose: () => dialog.remove() }, h('h2', {}, board.title), h('p', {}, `Take whole categories, or tick single questions. Those go in this board’s ${plural(free(round), 'empty square')}, and take over the points there.`),
     h('div.borrow-boards', {}, board.rounds.map((r, n) => [board.rounds.length > 1 && h('h3', {}, roundName(board, n)), h('div.borrow-grid', {}, r.categories.map(column))])),

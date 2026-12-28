@@ -5,7 +5,7 @@ import { atStep, stepsOf } from '/shared/free.js';
 import { h, paint } from './dom.js';
 import { makeOrder } from './order.js';
 import { makeSlide } from './slide.js';
-import { makeOptions } from './stage.js';
+import { categoryLook, makeOptions } from './stage.js';
 
 /** `ask(way)` gives { clue, name, hue, value } to show: 0 for the one that's open, 1 or -1 for the next or last one written, or null. */
 export function openPreview(ask, { side = 'question', n = 0 } = {}) {
@@ -48,7 +48,7 @@ export function openPreview(ask, { side = 'question', n = 0 } = {}) {
     const { which } = all[i];
     const of = all.filter((x) => x.which === which);
     const last = i === all.length - 1 && !steps().length;
-    head.replaceChildren(now.value !== null && h('span.clue-value', paint(now.hue), String(now.value)), h('span.clue-category', {}, now.name), h('span.clue-side', {}, `${which === 'question' ? 'Question' : 'Answer'}${of.length > 1 ? `, slide ${of.indexOf(all[i]) + 1} of ${of.length}` : ''}`));
+    head.replaceChildren(now.value !== null && h('span.clue-value', paint(now.hue), String(now.value)), h('span.clue-category', {}, categoryLook({ name: now.file && !now.named ? '' : now.name, file: now.file }, now.name)), h('span.clue-side', {}, `${which === 'question' ? 'Question' : 'Answer'}${of.length > 1 ? `, slide ${of.indexOf(all[i]) + 1} of ${of.length}` : ''}`));
     next.textContent = steps().length ? 'Next part' : last ? (ask(1, true) ? 'Next question' : 'Close') : all[i + 1].which === which ? 'Next slide' : 'Show the answer';
     back.disabled = !i && !step;
     tip.textContent = `${now.clue.double ? 'This is a Daily Double: one player wagers first and answers alone. ' : ''}${now.clue.time ? `There’s a countdown of ${now.clue.time} seconds. ` : ''}Click the slide, or press Space, to go on.`;

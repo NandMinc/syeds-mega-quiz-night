@@ -62,6 +62,7 @@ Friends make Jeopardy-style boards and play them together from different places,
 
 ## Before and after a game
 - The host sees what the next click brings (`coming` in the view). Players never get it.
+- `category.file`: a picture shown with the category's name, or instead of it when the name is empty.
 - `category.color`: 0 to 7, or `#rrggbb`. Without it, a category's place decides.
 - "See it as a player" (`site/lib/preview.js`) runs in the page, with no game behind it.
 - "Preview board" (`site/pages/practice.js`) is a real game with `trial`: host and player pages in two frames, which is why the site may frame itself. One per person, never listed, saved or in the results, and dropped a minute after nobody has it open. Its player (`?test`) joins by itself and starts silent, so sound plays once.

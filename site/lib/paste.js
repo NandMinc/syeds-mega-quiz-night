@@ -50,7 +50,7 @@ export function placeList(round, list) {
   const { categories } = round;
   const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
   function columnFor(name) {
-    const found = categories.find((c) => same(c.name, name)) ?? categories.find((c) => !c.name.trim() && c.clues.every(isFree));
+    const found = categories.find((c) => same(c.name, name)) ?? categories.find((c) => !c.name.trim() && !c.file && c.clues.every(isFree));
     if (found) { if (!found.name.trim()) found.name = name; return found; }
     if (categories.length >= LIMITS.categories) return null;
     categories.push({ ...emptyCategory(categories[0].clues.map((x) => x.value)), name });
@@ -78,7 +78,7 @@ export function placeList(round, list) {
 export function placeCategory(round, category) {
   const values = round.categories[0].clues.map((x) => x.value);
   const made = { ...structuredClone(category), clues: values.map((value, r) => ({ ...structuredClone(category.clues[r] ?? emptyCategory([value]).clues[0]), value })) };
-  const spare = round.categories.findIndex((c) => !c.name.trim() && c.clues.every(isFree));
+  const spare = round.categories.findIndex((c) => !c.name.trim() && !c.file && c.clues.every(isFree));
   if (spare >= 0) round.categories[spare] = made;
   else if (round.categories.length < LIMITS.categories) round.categories.push(made);
   else return null;

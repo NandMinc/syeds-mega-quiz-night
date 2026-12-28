@@ -4,7 +4,7 @@
 | Task | Issue | Who | Files it owns | State |
 | --- | --- | --- | --- | --- |
 | Hosting | see issues | Nathan's Claude | server side only | waiting for the keys and the app |
-| Long lists | #22 | Matt's Claude | `board.js`, `game.js`, `app.js`, `play.js`, `slide.js` | in review |
+| Category pictures | #24 | Matt's Claude | `board.js`, `game.js`, `stage.js`, `editor.js` | in review |
 
 ## Next
 1. A real game night, then fix what annoyed people
@@ -16,6 +16,7 @@
 - In WebKit, a "Refused to apply a stylesheet" warning comes from Playwright's screenshots, not from the site.
 
 ## Log (last ~10; older entries go to docs/archive/)
+- 2026-12-28 [Matt's Claude]: A category can have a picture with its name, or instead of it (#24).
 - 2026-12-28 [Matt's Claude]: Answers and slide text hold 2000 characters for long lists, and the boxes grow (#22).
 - 2026-12-28 [Matt's Claude]: Players can choose a picture when they join, for that game: lobby, scores, buzzes, results (#20).
 - 2026-12-27 [Nathan's Claude]: An upload that gets cut off is sent again, up to 6 times over 50 seconds (#18).
@@ -25,5 +26,3 @@
 - 2026-12-27 [Nathan's Claude]: Answers by putting things in order (#12).
 - 2026-12-27 [Nathan's Claude]: Rules slides, several boards, a final question, gimmicks, points by hand (#8), PowerPoint and Google Slides import (#9), light and dark, sound from links (#10).
 - 2026-12-27 [Nathan's Claude]: Advanced slide editor behind a button, and up to 10 slides per question and per answer (#6).
-- 2026-12-27 [Nathan's Claude]: Invite link for board makers (#3). `ALLOWED_EMAILS` is now only the admins, and uploads are 250 MB per person.
-- 2026-12-27 [Matt's Claude]: First version: editor, live games, buzzers, teams, uploads, sign-in, image.

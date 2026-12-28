@@ -1,6 +1,7 @@
 // What a board is. Used by the server, which checks every board saved, and by the editor.
 //
-// board  = { title, rounds: [{ type: 'grid', name?, categories: [{ name, clues: [clue] }] }], cover?: [slide], intro?: [slide], final?, cards?: [card] }   (`cover`: the title page, `intro`: the rules)
+// board  = { title, rounds: [{ type: 'grid', name?, categories: [{ name, file?, color?, clues: [clue] }] }], cover?: [slide], intro?: [slide], final?, cards?: [card] }   (`cover`: the title page, `intro`: the rules)
+//          (a category's `file`: a picture shown with its name, or instead of it)
 // final  = { name, steps: [step] }, played from first to last. Boards from before December 28, 2026 have another shape: readFinal
 // step   = { type: 'slides', question, more? }
 //        | { type: 'wager', least, cap, limit }   (`limit`: a key of WAGERS)
@@ -222,8 +223,9 @@ function cleanRound(round) {
       type: 'grid', ...(name ? { name } : {}),
       categories: categories.map((category) => {
         if (!isObject(category) || !Array.isArray(category.clues) || category.clues.length !== rows) throw wrong('Every category needs the same number of clues.');
+        if (category.file && !FILE.test(category.file)) throw wrong('A category has a broken picture.');
         return {
-          name: text(category.name, LIMITS.category, 'A category name'), ...(isColor(category.color) ? { color: category.color } : {}),
+          name: text(category.name, LIMITS.category, 'A category name'), ...(category.file ? { file: category.file } : {}), ...(isColor(category.color) ? { color: category.color } : {}),
           clues: category.clues.map((clue) => {
             if (!isObject(clue) || !Number.isInteger(clue.value) || clue.value < 0 || clue.value > LIMITS.value) throw wrong(`Points are whole numbers from 0 to ${LIMITS.value}.`);
             return { value: clue.value, question: cleanSlide(clue.question), answer: cleanSlide(clue.answer), ...cleanMore(clue.more), ...cleanReply(clue, Object.keys(REPLIES)), ...(clue.double === true ? { double: true } : {}) };

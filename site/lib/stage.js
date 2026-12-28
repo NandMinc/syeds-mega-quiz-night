@@ -10,11 +10,14 @@ export const contestants = (s) => (s.settings.teams ? s.teams.map((t) => ({ ...t
 export const nameOf = (s, id) => contestants(s).find((x) => x.id === id)?.name ?? 'Someone';
 export const playerName = (s, id) => s.players.find((p) => p.id === id)?.name ?? 'Someone';
 
+/** A category's picture and name. Without either, `fallback` stands in. */
+export const categoryLook = ({ name, file }, fallback) => [file && h('img.category-picture', { src: `/media/${file}`, alt: name ? '' : fallback, draggable: false }), (name || !file) && h('span', {}, name || fallback)];
+
 /** `onpick(c, r, used)` makes the clues buttons, for the host. */
 export function makeBoard(onpick = null) {
   return region('div.board', ({ board, columns, rows }) => {
     const size = Math.max(columns, 1);
-    const head = board.map((category, c) => h('div.board-head', paint(category.color ?? c), h('span', {}, category.name || `Category ${c + 1}`)));
+    const head = board.map((category, c) => h('div.board-head', paint(category.color ?? c), categoryLook(category, `Category ${c + 1}`)));
     const cells = Array.from({ length: rows }, (_, r) => board.map((category, c) => {
       const { value, used, empty } = category.clues[r];
       const label = `${category.name || `Category ${c + 1}`} for ${value}`;
@@ -22,7 +25,7 @@ export function makeBoard(onpick = null) {
       if (used || empty) return h(onpick && used ? 'button.tile.gone' : 'div.tile.gone', { title: onpick && used ? 'Played. Click to put it back' : '', 'aria-label': `${label}, ${used ? 'played' : 'empty'}`, onclick: onpick && used ? () => onpick(c, r, true) : null }, face);
       return h(onpick ? 'button.tile' : 'div.tile', { ...paint(category.color ?? c), 'aria-label': label, onclick: onpick ? () => onpick(c, r, false) : null }, face);
     }));
-    const grid = h('div.board-grid', {}, head, cells);
+    const grid = h('div.board-grid', { class: board.some((x) => x.file) ? 'pictured' : '' }, head, cells);
     grid.style.setProperty('--columns', size);
     grid.style.setProperty('--rows', rows);
     return grid;
@@ -119,7 +122,7 @@ export function makeClue(live, { onpick = null, canPick = () => true, onspot = n
     if (zoom.hidden) setZoom(false);
   }
   const ribbon = region('div.ribbon-place', (r) => r && h('div.ribbon', { class: r.kind }, r.who && face(r.who), h('strong', {}, r.text), r.more && h('span', {}, r.more)));
-  const head = region('div.clue-head', (d) => [d.value !== null && h('span.clue-value', paint(d.hue), d.own ? `Your wager: ${d.value}` : String(d.value)), h('span.clue-category', {}, d.category || `Category ${d.c + 1}`), d.answer && h('span.clue-side', {}, 'Answer')]);
+  const head = region('div.clue-head', (d) => [d.value !== null && h('span.clue-value', paint(d.hue), d.own ? `Your wager: ${d.value}` : String(d.value)), h('span.clue-category', {}, categoryLook({ name: d.category, file: d.file }, `Category ${d.c + 1}`)), d.answer && h('span.clue-side', {}, 'Answer')]);
   const el = h('div.clue', {}, h('div.clue-top', {}, head.el, clock), h('div.slide-frame', {}, view, cover), zoom, ribbon.el);
   const uncover = alarm(live);
   let shown = null;
@@ -132,7 +135,7 @@ export function makeClue(live, { onpick = null, canPick = () => true, onspot = n
       const { clue } = s;
       if (!clue) return clear();
       const own = clue.kind === 'final' && clue.type === 'question' && clue.value === null && !s.host ? s.final?.sheets[myId(s)]?.wager : null;
-      head.set({ c: clue.c ?? 1, hue: clue.hue ?? 1, value: clue.value ?? own ?? null, own: Boolean(own), category: clue.category, answer: clue.side === 'answer' });
+      head.set({ c: clue.c ?? 1, hue: clue.hue ?? 1, value: clue.value ?? own ?? null, own: Boolean(own), category: clue.category, file: clue.categoryFile, answer: clue.side === 'answer' });
       if (clue.stage === 'wager') { clear(); ribbon.set(null); zoom.hidden = true; pad.set({ pictures: [], spots: [] }); drawClock(clue.timer); const { daily } = clue; return daily ? waiting(clue, 'Daily Double', daily.contestant === null ? 'Who plays it?' : daily.wager === null ? `${nameOf(s, daily.contestant)} makes a wager` : `${nameOf(s, daily.contestant)} wagers ${daily.wager}`) : waiting(clue, clue.category, 'Make your wager'); }
       const id = `${clue.seq} ${clue.side} ${clue.n ?? 0}`;
       if (shown?.id !== id) {
