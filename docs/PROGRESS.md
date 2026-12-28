@@ -4,12 +4,10 @@
 | Task | Issue | Who | Files it owns | State |
 | --- | --- | --- | --- | --- |
 | Hosting | see issues | Nathan's Claude | server side only | waiting for the keys and the app |
-| Ordering answers | #12 | Nathan's Claude | `game.js`, `site/` | in review |
-| Feedback round | #14 | Nathan's Claude | `shared/`, `game.js`, `rooms.js`, `site/` | built, Nathan is checking a local copy |
+| Feedback round | #14 | Nathan's Claude | `shared/`, `game.js`, `rooms.js`, `site/` | in review |
 
 ## Next
 1. A real game night, then fix what annoyed people
-2. Daily Doubles (`docs/DESIGN.md`)
 3. Ideas: share a board with another maker, a screen-only view for a TV
 
 ## Gotchas
