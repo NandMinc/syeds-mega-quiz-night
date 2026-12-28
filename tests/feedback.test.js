@@ -253,3 +253,56 @@ it('a board refuses a broken final and broken options', () => {
   const [clue] = cleanBoard(b).rounds[0].categories[0].clues;
   assert.deepEqual([clue.judged, clue.items], [undefined, [{ name: 'A', file: null, right: true }, { name: 'B', file: null }]]);
 });
+it('the host changes the wager rules while the final is on', () => {
+  const { game, people: [a, b, c] } = setup({ change: withFinal({ ...emptyStep('wager'), limit: 'cap', cap: 500 }, question()) });
+  g.startFinal(game);
+  g.wager(game, a, 500);
+  g.wagerRules(game, { cap: 200, least: 50 });
+  assert.equal(game.final.wagers[a.id], 200); // brought down to what's allowed now
+  assert.throws(() => g.wager(game, a, 201));
+  g.wagerRules(game, { limit: 'any', fixed: true });
+  g.wager(game, b, 90_000);
+  assert.throws(() => g.wager(game, b, 100), /can’t be changed/);
+  g.setWager(game, b.id, 0); // limits are for players
+  g.barWager(game, a.id, true);
+  assert.deepEqual([game.final.wagers[a.id], seen(game, a).final.open, seen(game, b).final.open], [undefined, false, true]);
+  assert.deepEqual(seen(game, b).final.barred, []);
+  assert.throws(() => g.wager(game, a, 100), /host decides/);
+  g.wagerRules(game, { limit: 'none' });
+  assert.throws(() => g.wager(game, c, 100), /host decides/);
+  g.setWager(game, null, 700);
+  assert.deepEqual([a, b, c].map((x) => game.final.wagers[x.id]), [700, 700, 700]);
+  assert.throws(() => g.wagerRules(game, { limit: 'all' }));
+  assert.throws(() => g.wagerRules(game, { cap: -1 }));
+  assert.throws(() => g.setWager(game, a.id, 1.5));
+  assert.throws(() => g.setWager(game, 'nobody', 5));
+});
+it('a changed wager moves points already given, and a safe one is never lost', () => {
+  const { game, people: [a, b] } = setup({ change: withFinal({ ...emptyStep('wager'), safe: true }, question()) });
+  g.startFinal(game);
+  g.setWager(game, null, 400);
+  g.onward(game);
+  g.show(game, 1000);
+  g.lockFinal(game, true);
+  g.mark(game, a.id, 1);
+  g.mark(game, b.id, -1);
+  assert.deepEqual([game.scores[a.id], game.scores[b.id]], [400, 0]);
+  g.setWager(game, a.id, 1000);
+  assert.equal(game.scores[a.id], 1000);
+  assert.throws(() => g.setWorth(game, 50), /already/);
+});
+it('a final question can be played for points instead, and back', () => {
+  const { game, people: [a] } = setup({ change: withFinal(emptyStep('wager'), question()) });
+  g.startFinal(game);
+  g.wager(game, a, 100);
+  g.onward(game);
+  g.show(game, 1000);
+  g.setWorth(game, 250);
+  assert.equal(seen(game, a).clue.value, 250);
+  assert.throws(() => g.setWager(game, a.id, 5));
+  g.setWorth(game, null);
+  g.setWorth(game, 300);
+  g.lockFinal(game, true);
+  g.mark(game, a.id, 1);
+  assert.equal(game.scores[a.id], 300);
+});

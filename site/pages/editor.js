@@ -144,6 +144,7 @@ export async function editor(app, id) {
   const number = (from, key, most, least = 0) => h('input', { type: 'number', min: least, max: most, step: 1, value: from[key], onchange() { from[key] = Math.min(most, Math.max(least, Math.round(Number(this.value) || 0))); this.value = from[key]; changed(); } });
   const choice = (from, key, options, then = update) => h('select', { onchange() { from[key] = this.value; then(); } }, Object.entries(options).map(([value, name]) => h('option', { value, selected: value === from[key] }, name)));
   const field = (label, input, about) => h('label.field', {}, h('span', {}, label), input, about && h('small', {}, about));
+  const yesNo = (from, key, label) => h('label.tick', {}, h('input', { type: 'checkbox', checked: from[key] === true, onchange() { if (this.checked) from[key] = true; else delete from[key]; changed(); } }), label);
   function paysField(step) {
     return field('What each place gets, in percent', h('input', { type: 'text', value: step.pays.join(', '), onchange() {
       const list = (this.value.replace(/[−–]/g, '-').match(/-?\d+/g) ?? []).map(Number).map((x) => Math.min(LIMITS.percent, Math.max(-LIMITS.percent, x))).slice(0, LIMITS.pays);
@@ -153,7 +154,8 @@ export async function editor(app, id) {
     } }), 'From first place on. The last number goes for everyone after that too. A minus takes points away.');
   }
   function stepFields(step, n) {
-    if (step.type === 'wager') return h('div.kit-how', {}, field('Everyone may wager up to', choice(step, 'limit', WAGERS)), step.limit !== 'have' && field('The set amount', number(step, 'cap', LIMITS.cap)), field('At least', number(step, 'least', LIMITS.cap)));
+    if (step.type === 'wager') return h('div.kit-how', {}, field('Everyone may wager up to', choice(step, 'limit', WAGERS)), ['cap', 'more'].includes(step.limit) && field('The set amount', number(step, 'cap', LIMITS.cap)), step.limit !== 'none' && field('At least', number(step, 'least', LIMITS.cap)),
+      step.limit !== 'none' && yesNo(step, 'fixed', 'A wager can’t be changed once it’s made'), yesNo(step, 'safe', 'A wrong answer doesn’t lose the wager'), h('p.hint', {}, 'The host can change all of this during the game, and set anyone’s wager.'));
     if (step.type === 'slides') {
       const edit = () => editSlides(slidesOf(step, 'question'), (slides) => setSlides(step, 'question', slides ?? [emptySlide()]), 'Slides in the final');
       return isEmpty(step, 'question') ? h('button.mini-side', { onclick: edit }, h('div.slide-frame', {}, h('p.preview-empty', {}, 'Make the slides')))

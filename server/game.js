@@ -1,6 +1,6 @@
 // The rules of a game, as plain functions on one plain object: no sockets, no timers, no clock (rooms.js has those).
 // Whoever answers and scores is a "contestant": a team when teams are on, or else a player.
-import { AFTER_BUZZ, compareOrder, emptySlide, isEmptySlide, isPlayable, itemsOf, LIMITS as BOARD, LISTS, mediaOf, NUMBERS, readFinal, readNumber, REPLIES, roundName, slidesOf, slideWords, stepsToPlay } from '../shared/board.js';
+import { AFTER_BUZZ, cleanWager, compareOrder, emptySlide, isEmptySlide, isPlayable, itemsOf, LIMITS as BOARD, LISTS, mediaOf, NUMBERS, readFinal, readNumber, REPLIES, roundName, slidesOf, slideWords, stepsToPlay } from '../shared/board.js';
 import { EFFECTS, isUsable, needsClue, needsTarget } from '../shared/cards.js';
 import { atStep, startOf, stepsOf } from '../shared/free.js';
 import { problem } from './problem.js';
@@ -381,6 +381,8 @@ export function sendIn(game, player, { text, files = [], order, option }, at) {
   clue.sentCount = (clue.sentCount ?? 0) + 1;
   clue.sent.push({ n: clue.sentCount, contestant, player: player.id, text: said, files, ...(sorted && { order: sorted }), ...(picks && { option }), ...(num !== undefined && { num }), ms: Math.max(0, Math.round(at - clue.sentFrom)) });
 }
+/** Points for playing with a wager. The host may say that a wrong answer doesn't lose it. */
+const kept = (game, points) => (game.clue.value === null && game.clue.kind === 'final' && wagerStep(game)?.safe ? Math.max(0, points) : points);
 /** What the question that's up is worth to someone: its points, or in the final maybe their own wager. */
 const stake = (game, id) => game.clue.value ?? game.final?.wagers[id] ?? 0;
 /** The shares of that the host can give: the usual ones, and what the final's maker thought of. */
@@ -392,7 +394,7 @@ export function markSent(game, n, share) {
   const entry = clue.sent?.find((x) => x.n === n);
   if (!entry || !shares(game).includes(share)) throw problem("That can't be marked.", 409);
   for (const id of [entry.contestant, ...(entry.along ?? [])]) if (entry.points && contestants(game).some((x) => x.id === id)) addScore(game, id, -entry.points);
-  Object.assign(entry, { share, points: Math.round(stake(game, entry.contestant) * share * (share ? factor(game, entry.player, share > 0 ? 'win' : 'lose') : 1)) || 0, along: broughtAlong(game, entry.contestant) });
+  Object.assign(entry, { share, points: kept(game, Math.round(stake(game, entry.contestant) * share * (share ? factor(game, entry.player, share > 0 ? 'win' : 'lose') : 1))) || 0, along: broughtAlong(game, entry.contestant) });
   for (const id of [entry.contestant, ...entry.along]) if (contestants(game).some((x) => x.id === id)) addScore(game, id, entry.points);
   const best = clue.sent.find((x) => x.share === 1);
   if (best) game.turn = best.contestant;
@@ -474,7 +476,7 @@ export function judge(game, right, at) {
   const { contestant, player } = clue.buzz;
   const worth = stake(game, contestant);
   // A wager is lost whatever the setting says: that's what wagering is
-  const points = right ? Math.round(worth * factor(game, player, 'win')) : game.settings.penalty || clue.value === null || clue.daily ? 0 - Math.round(worth * factor(game, player, 'lose')) : 0;
+  const points = right ? Math.round(worth * factor(game, player, 'win')) : game.settings.penalty || clue.value === null || clue.daily ? kept(game, 0 - Math.round(worth * factor(game, player, 'lose'))) : 0;
   const along = broughtAlong(game, contestant);
   for (const id of [contestant, ...along]) addScore(game, id, points);
   clue.last = { buzz: clue.buzz, order: clue.order, out: [...clue.out], turn: game.turn, n: clue.n, step: clue.step, pick: clue.pick };
@@ -536,7 +538,7 @@ export function restore(game, c, r) {
 export function give(game, id, { share, points = null }) {
   const clue = current(game);
   if (!contestants(game).some((x) => x.id === id) || (points === null ? !clue.asks || !shares(game).includes(share) : !Number.isInteger(points) || Math.abs(points) > 1_000_000)) throw problem("Those points can't be given.");
-  points ??= Math.round(stake(game, id) * share);
+  points ??= kept(game, Math.round(stake(game, id) * share));
   addScore(game, id, points);
   clue.given = true;
   say(game, `${nameOf(game, id)} ${points < 0 ? 'loses' : 'gets'} ${Math.abs(points)}`);
@@ -569,7 +571,7 @@ export function onward(game) {
   if (clue.kind !== 'final' || ['loading', 'buzzed'].includes(clue.stage)) throw problem("That can't be done right now.", 409);
   if (!stepsToPlay(game.board.final)[clue.part + 1]) throw problem('That was the last part.', 409);
   game.final.part = clue.part + 1;
-  if (stepsToPlay(game.board.final)[game.final.part].type === 'wager') game.final.wagers = {};
+  if (stepsToPlay(game.board.final)[game.final.part].type === 'wager') Object.assign(game.final, { wagers: {}, barred: [] });
   putPart(game);
 }
 /** Going to the board or the scores: a step that has been played isn't played again, and one without points is. */
@@ -584,6 +586,8 @@ const wagerStep = ({ board, clue, final }) => stepsToPlay(board.final).slice(0, 
 function mostWager(game, id) {
   const { cap, limit } = wagerStep(game) ?? { cap: 0, limit: 'cap' };
   const has = Math.max(0, game.scores[id] ?? 0);
+  if (limit === 'none') return 0;
+  if (limit === 'any') return BOARD.cap;
   return limit === 'have' ? has : limit === 'more' ? Math.max(cap, has) : cap;
 }
 const leastWager = (game, id) => Math.min(wagerStep(game)?.least ?? 0, mostWager(game, id));
@@ -591,8 +595,51 @@ const finalist = (game, player) => { const id = contestantOf(game, player); if (
 export function wager(game, player, n) {
   const id = finalist(game, player);
   current(game, 'wager');
+  const { limit, fixed } = wagerStep(game);
+  if (limit === 'none' || game.final.barred?.includes(id)) throw problem('The host decides your wager.', 409);
+  if (fixed && game.final.wagers[id] !== undefined) throw problem('Your wager is in, and can’t be changed.', 409);
   if (!Number.isInteger(n) || n < leastWager(game, id) || n > mostWager(game, id)) throw problem(`Wager a whole number from ${leastWager(game, id)} to ${mostWager(game, id)}.`);
   game.final.wagers[id] = n;
+}
+// What the host can change while the final is on. The rules go in the game's own copy of the board.
+
+/** `changes` to the wager step that's up: any of least, cap, limit, fixed and safe. Wagers that no longer fit are moved to the nearest that does. */
+export function wagerRules(game, changes) {
+  if (current(game, 'wager').daily) throw problem("That can't be done right now.", 409);
+  const step = wagerStep(game);
+  const { fixed, safe, ...rest } = cleanWager({ ...step, ...changes });
+  Object.assign(step, rest, { fixed, safe });
+  if (step.limit !== 'none') for (const [id, n] of Object.entries(game.final.wagers)) game.final.wagers[id] = Math.min(mostWager(game, id), Math.max(leastWager(game, id), n));
+  say(game, 'The host changed the wager rules');
+}
+/** The host sets someone's wager, or everyone's without an `id`, whatever the limits. `n` null takes it away. If they've been marked, their points follow. */
+export function setWager(game, id, n) {
+  const clue = current(game);
+  if (clue.kind !== 'final' || clue.type === 'slides' || clue.value != null || ['loading', 'buzzed'].includes(clue.stage)) throw problem("That can't be done right now.", 409);
+  if (n !== null && !(Number.isInteger(n) && n >= 0 && n <= BOARD.cap)) throw problem(`Wager a whole number from 0 to ${BOARD.cap}.`);
+  const ids = contestants(game).map((x) => x.id).filter((x) => id === null || x === id);
+  if (!ids.length) throw problem("They aren't in this game.");
+  if (clue.result && ids.some((x) => x === clue.result.contestant)) throw problem('They’ve been marked already. Take that back first, or change their score.', 409);
+  for (const x of ids) {
+    if (n === null) delete game.final.wagers[x]; else game.final.wagers[x] = n;
+    if (game.final.marks[x]) mark(game, x, game.final.marks[x].share);
+    for (const y of clue.sent ?? []) if (y.contestant === x && y.share !== undefined) markSent(game, y.n, y.share);
+  }
+}
+/** Someone who's barred can't wager themselves. They still answer, for whatever the host gives them. */
+export function barWager(game, id, barred) {
+  if (current(game, 'wager').daily || !contestants(game).some((x) => x.id === id)) throw problem("That can't be done right now.", 409);
+  game.final.barred = [...(game.final.barred ?? []).filter((x) => x !== id), ...(barred ? [id] : [])];
+  if (barred) delete game.final.wagers[id];
+}
+/** What the final question that's up is played for: `points`, or null for everyone's own wager. */
+export function setWorth(game, points) {
+  const clue = current(game, 'question', 'open', 'sending', 'writing', 'locked');
+  if (clue.kind !== 'final' || clue.type !== 'question') throw problem("That can't be done right now.", 409);
+  if (clue.result || clue.given || Object.keys(game.final.marks).length || clue.sent?.some((x) => x.share !== undefined)) throw problem('Someone has points for this one already.', 409);
+  if (points !== null && !(Number.isInteger(points) && points >= 0 && points <= BOARD.value)) throw problem(`Points are whole numbers from 0 to ${BOARD.value}.`);
+  clue.value = points;
+  say(game, points === null ? 'This one is for your wagers' : `This one is for ${points} points`);
 }
 export function write(game, player, text) {
   const id = finalist(game, player);
@@ -608,7 +655,7 @@ export function lockFinal(game, locked) {
 export function mark(game, id, share) {
   current(game, 'locked', 'answer');
   if (game.clue.kind !== 'final' || game.clue.asks || !shares(game).includes(share) || !contestants(game).some((x) => x.id === id)) throw problem("That can't be done right now.", 409);
-  const points = Math.round(stake(game, id) * share) || 0;
+  const points = kept(game, Math.round(stake(game, id) * share)) || 0;
   addScore(game, id, points - (game.final.marks[id]?.points ?? 0));
   game.final.marks[id] = { share, points };
 }
@@ -796,8 +843,10 @@ function shown(game, wordless) {
  */
 /** Wagers and written answers belong to whoever made them, until the host marks them. */
 function finalView(game, host, me) {
-  const { wagers, answers, marks } = game.final;
+  const { wagers, answers, marks, barred = [] } = game.final;
+  const { limit, fixed = false, safe = false } = wagerStep(game) ?? {};
   return {
+    fixed, safe, open: limit !== 'none' && !barred.includes(me), barred: host ? barred : [],
     wagered: Object.keys(wagers), answered: Object.keys(answers).filter((id) => Array.isArray(answers[id]) || answers[id].trim()), least: me === null ? 0 : leastWager(game, me), most: me === null ? 0 : mostWager(game, me),
     sheets: Object.fromEntries(contestants(game).filter((x) => host || x.id === me || marks[x.id]).map(({ id }) => [id, { wager: wagers[id] ?? null, ...(Array.isArray(answers[id]) ? { answer: '', order: answers[id] } : { answer: answers[id] ?? '' }), ...marks[id] }])),
   };

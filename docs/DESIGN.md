@@ -36,6 +36,8 @@ Friends make Jeopardy-style boards and play them together from different places,
   also when the host goes back to the board halfway. `stepsToPlay` leaves out empty steps, so `part` counts in that list.
 - A question in the final is worth points (`clue.value`) or everyone's own wager (`clue.value` is null): `stake()` knows. `pays` is what
   each place gets, in percent. A wager lasts until the next wager step, and is lost when wrong even if wrong answers cost nothing.
+- The host can overrule the final while it runs: `wagerRules` (changes the step in the game's own copy of the board), `setWager` (any amount, also
+  after the question is up or marked), `barWager` and `setWorth`. Limits only hold for players.
 - With `reply` `'write'` or `'order'` a final question goes `loading`, `writing`, `locked`, `answer`: answers come in as they're made.
   `view()` shows each, and each wager, only to its owner (or team) and the host until it's marked. Marking again replaces the earlier mark.
 - Finals used to be one wager and one question. `readFinal` reads those, and `upgrade` does it for games that were running.
