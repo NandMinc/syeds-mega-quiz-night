@@ -6,7 +6,7 @@ import { extname, join, normalize, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { cleanBoard, emptyBoard, isPlayable } from '../shared/board.js';
+import { cleanBoard, emptyBoard, isPlayable, stepsToPlay } from '../shared/board.js';
 import * as google from './google.js';
 import { fetchPublic } from './link.js';
 import { problem } from './problem.js';
@@ -55,7 +55,7 @@ export function createApp({ config, store, media, rooms }) {
     try { return await work(); } finally { fetching.delete(user); }
   }
   const HEADERS = {
-    'Content-Security-Policy': `default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ${socket}; frame-src https://www.youtube-nocookie.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
+    'Content-Security-Policy': `default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ${socket}; frame-src 'self' https://www.youtube-nocookie.com; object-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'`,
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin', // YouTube refuses to play without knowing the site
   };
@@ -97,7 +97,7 @@ export function createApp({ config, store, media, rooms }) {
         const { allowed } = await readJson(request);
         if (typeof allowed !== 'boolean') throw problem('Say whether they may make boards.');
         if (!store.setMember(id, allowed)) throw problem('That person is gone.', 404);
-        if (!allowed) for (const { code } of rooms.hostedBy(id)) rooms.end(code, id); // a host's page stays connected otherwise
+        if (!allowed) for (const { code } of rooms.hostedBy(id, true)) rooms.end(code, id); // a host's page stays connected otherwise
         return json({});
       }
       throw problem('Not found.', 404);
@@ -105,10 +105,10 @@ export function createApp({ config, store, media, rooms }) {
     if (is('GET', /^\/api\/boards$/)) {
       return json({
         games: rooms.hostedBy(user.id),
-        boards: store.boards(user.id).map(({ id, title, changed, board }) => {
+        boards: store.boards(user.id).map(({ id, title, changed, games, board }) => {
           const [{ categories }] = board.rounds;
           const all = board.rounds.flatMap((r) => r.categories.flatMap((c) => c.clues));
-          return { id, title, changed, categories: categories.map((c) => c.name), rows: categories[0].clues.length, filled: categories.map((c) => c.clues.map(isPlayable)), boards: board.rounds.length, written: all.filter(isPlayable).length, questions: all.length, final: Boolean(board.final && isPlayable(board.final)) };
+          return { id, title, changed, games, categories: categories.map((c) => c.name), colors: categories.map((c, n) => c.color ?? n), rows: categories[0].clues.length, filled: categories.map((c) => c.clues.map(isPlayable)), boards: board.rounds.length, written: all.filter(isPlayable).length, questions: all.length, final: stepsToPlay(board.final).length > 0 };
         }),
       });
     }
@@ -141,6 +141,11 @@ export function createApp({ config, store, media, rooms }) {
         return json({});
       }
     }
+    if ((match = is('GET', /^\/api\/boards\/([\w-]{16})\/results$/))) return json({ results: store.results(user.id, match[1]) });
+    if ((match = is('DELETE', /^\/api\/results\/([\w-]{36})$/))) {
+      if (!store.deleteResult(user.id, match[1])) throw problem('That game is gone.', 404);
+      return json({});
+    }
     if (is('POST', /^\/api\/media$/)) return json(await media.save(user.id, request), 201);
     if (is('POST', /^\/api\/media\/link$/)) {
       const { url } = await readJson(request);
@@ -156,11 +161,11 @@ export function createApp({ config, store, media, rooms }) {
       });
     }
     if (is('POST', /^\/api\/games$/)) {
-      const { board: id } = await readJson(request);
+      const { board: id, trial } = await readJson(request);
       const found = store.board(user.id, String(id));
       if (!found) throw problem('That board is gone.', 404);
       if (!found.board.rounds.some((r) => r.categories.some((c) => c.clues.some(isPlayable)))) throw problem('Write at least one question first.');
-      return json({ code: rooms.create(user.id, found.board) }, 201);
+      return json({ code: rooms.create(user.id, found.board, found.id, trial === true) }, 201);
     }
     if ((match = is('DELETE', /^\/api\/games\/([A-Za-z]{4})$/))) { rooms.end(match[1], user.id); return json({}); }
     throw problem('Not found.', 404);

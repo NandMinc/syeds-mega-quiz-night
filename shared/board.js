@@ -1,12 +1,22 @@
 // What a board is. Used by the server, which checks every board saved, and by the editor.
 //
-// board  = { title, rounds: [{ type: 'grid', name?, categories: [{ name, clues: [clue] }] }], intro?: [slide], final?, cards?: [card] }
-// final  = { name, cap, question, answer, more? }   (`cap`: what everyone may wager, however few points they have)
+// board  = { title, rounds: [{ type: 'grid', name?, categories: [{ name, clues: [clue] }] }], cover?: [slide], intro?: [slide], final?, cards?: [card] }   (`cover`: the title page, `intro`: the rules)
+// final  = { name, steps: [step] }, played from first to last. Boards from before December 28, 2026 have another shape: readFinal
+// step   = { type: 'slides', question, more? }
+//        | { type: 'wager', least, cap, limit }   (`limit`: a key of WAGERS)
+//        | { type: 'question', name, worth: 'points' or 'wager', value, pays, ...as a clue }   (`pays`: percents of that, by place. The last goes for the rest)
 // card   = an item or class the maker made up (cards.js)
+// category = { name, clues: [clue], color? }   (`color`: 0 to 7, one of the site's, or '#rrggbb'. Without it, it goes by the category's place)
 // clue   = { value, question: slide, answer: slide, more?: { question: [slide], answer: [slide] } }   (`more`: the slides after the first)
 // clue.reply = 'text' or 'image' (pictures and text): everyone sends an answer in. Without it, they buzz.
 //               'order': they put clue.items = [{ name, file }] in order. The list is in the right order,
-//               unless `judged`: then the host picks who did best. Also on `final`.
+//               unless `judged`: then the host picks who did best.
+//               'choice': they buzz, then pick one of clue.items = [{ name, file, right? }]. If none is `right`, the host judges.
+//               'spot': they buzz, then click a place on the slide, and the host judges.
+//               'pick': everyone picks one of clue.items, as for 'choice'. Marked when the answer comes out.
+//               'near' and 'under': everyone sends a number, and the closest to clue.target wins; with 'under' without going over it.
+//               'talk': no buzzers, the host runs it. 'write' (only in the final): everyone writes until the host says stop.
+// clue.time  = seconds on the countdown, which starts when they can answer. clue.double: a Daily Double, only on a board
 // slide  = { layout, text, media }, or one from the advanced editor (free.js)
 // media  = null | { kind: 'image' | 'audio' | 'video', file } | { kind: 'youtube', id, start, end, sound? }   (`sound`: a video that's only heard, uploaded ones too. `wait` on any but an image: the host starts it)
 //
@@ -15,7 +25,7 @@
 import { cleanCards } from './cards.js';
 import { cleanFree, freeWords, isEmptyFree, MOST } from './free.js';
 
-export const LIMITS = { title: 80, category: 60, text: 600, categories: 8, rows: 8, value: 100_000, rounds: 4, cap: 1_000_000, items: 15, item: 60 };
+export const LIMITS = { title: 80, category: 60, text: 600, categories: 8, rows: 8, value: 100_000, rounds: 4, cap: 1_000_000, items: 15, item: 60, option: 120, steps: 12, pays: 10, percent: 1000, time: 600, number: 1e12 };
 
 /** The slide layouts, and the media each can hold. */
 export const LAYOUTS = {
@@ -27,8 +37,23 @@ export const LAYOUTS = {
 };
 
 /** How players can answer a question. '' is the usual way, and isn't written down. */
-export const REPLIES = { '': 'Buzzers', text: 'Send in text', image: 'Send in pictures or text', order: 'Put things in order' };
-/** The things to sort that are filled in. It takes at least two to be a question. */
+export const REPLIES = { '': 'Buzzers', text: 'Send in text', image: 'Send in pictures or text', order: 'Put things in order', choice: 'Buzz, then pick an option', pick: 'Everyone picks an option', near: 'Everyone guesses a number: closest wins', under: 'Everyone guesses a number: closest without going over', spot: 'Buzz, then click a spot on the slide', talk: 'Out loud, without buzzers' };
+/** In the final there's one more. */
+export const FINAL_REPLIES = { write: 'Write an answer, until you say stop', ...REPLIES };
+/** The replies where someone buzzes first and then does something. */
+export const AFTER_BUZZ = ['choice', 'spot'];
+/** The replies that need a list of things, and those with a number to guess. */
+export const LISTS = ['order', 'choice', 'pick'];
+export const NUMBERS = ['near', 'under'];
+/** A number the way people type it: 1,200 or $1 200.50. Null if it isn't one. */
+export function readNumber(text) {
+  const plain = String(text ?? '').replace(/[\s,'’$€£¥%]/g, '').replace(/[−–]/g, '-');
+  const n = /^[-+]?(\d+\.?\d*|\.\d+)$/.test(plain) ? Number(plain) : NaN;
+  return Number.isFinite(n) && Math.abs(n) <= LIMITS.number ? n : null;
+}
+export const WAGERS = { more: 'A set amount, or all they have', cap: 'A set amount', have: 'All they have' };
+export const PAYS = [100, 50, 0, -50, -100];
+/** The things to sort or pick from that are filled in. It takes at least two to be a question. */
 export const itemsOf = (clue) => (clue.items ?? []).filter((x) => x.name.trim() || x.file);
 /** How close an order is: things in the right place, and how many places they're off in all. */
 export const compareOrder = (order, right) => ({ hits: order.filter((x, i) => right[i] === x).length, off: order.reduce((sum, x, i) => sum + Math.abs(i - right.indexOf(x)), 0) });
@@ -38,7 +63,20 @@ export const emptyClue = (value) => ({ value, question: emptySlide(), answer: em
 export const emptyCategory = (values) => ({ name: '', clues: values.map(emptyClue) });
 export const emptyRound = (values = [100, 200, 300, 400, 500], columns = 5) => ({ type: 'grid', categories: Array.from({ length: columns }, () => emptyCategory(values)) });
 export const emptyBoard = (title = 'Untitled board') => ({ title, rounds: [emptyRound()] });
-export const emptyFinal = () => ({ name: '', cap: 1000, question: emptySlide(), answer: emptySlide() });
+export const emptyStep = (type, cap = 1000) => ({ type,
+  ...(type === 'wager' ? { least: 0, cap, limit: 'more' } : { question: emptySlide(), answer: emptySlide() }), ...(type === 'question' ? { name: '', worth: 'wager', value: cap, pays: [...PAYS], reply: 'write' } : {}) });
+export const emptyFinal = (cap = 1000) => ({ name: '', steps: [emptyStep('wager', cap), emptyStep('question', cap)] });
+/** A final in today's shape. It used to be always a wager and then one question. */
+export function readFinal(final) {
+  if (!final || final.steps) return final;
+  const { name = '', cap, ...clue } = final;
+  return { name, steps: [{ ...emptyStep('wager'), cap }, { ...emptyStep('question', Math.min(LIMITS.value, cap) || 0), ...clue, reply: clue.reply === 'order' ? 'order' : 'write' }] };
+}
+/** The steps that have something to show. A wager alone is no final. */
+export function stepsToPlay(final) {
+  const steps = (readFinal(final)?.steps ?? []).filter((x) => x.type === 'wager' || isPlayable(x));
+  return steps.some((x) => x.type !== 'wager') ? steps : [];
+}
 export const roundName = (board, n) => board.rounds[n].name || `Board ${n + 1}`;
 
 export const isEmptySlide = (slide) => (slide.layout === 'free' ? isEmptyFree(slide) : !slide.text.trim() && !slide.media);
@@ -105,13 +143,21 @@ function cleanMore(more) {
   });
   return sides.some(([, slides]) => slides.length) ? { more: Object.fromEntries(sides) } : {};
 }
-function cleanReply({ reply, items, judged }, kinds) {
+function cleanReply({ reply, items, judged, target, time }, kinds) {
+  return { ...cleanKind({ reply, items, judged, target }, kinds), ...(time ? { time: whole(time, 0, LIMITS.time, 'A countdown, in seconds,') } : {}) };
+}
+function cleanKind({ reply, items, judged, target }, kinds) {
   if (!reply || !kinds.includes(reply)) return {};
-  if (reply !== 'order') return { reply };
-  if (!Array.isArray(items) || items.length > LIMITS.items) throw wrong(`There are at most ${LIMITS.items} things to put in order.`);
-  return { reply, ...(judged === true ? { judged } : {}), items: items.map((x) => {
-    if (!isObject(x) || (x.file && !FILE.test(x.file))) throw wrong('Something to put in order is broken.');
-    return { name: text(x.name, LIMITS.item, 'A name'), file: x.file || null };
+  if (NUMBERS.includes(reply)) {
+    if (target !== undefined && target !== null && !(Number.isFinite(target) && Math.abs(target) <= LIMITS.number)) throw wrong('The number to guess is broken.');
+    return { reply, ...(Number.isFinite(target) ? { target } : {}) };
+  }
+  if (!LISTS.includes(reply)) return { reply };
+  if (!Array.isArray(items) || items.length > LIMITS.items) throw wrong(`There are at most ${LIMITS.items} things to pick from or put in order.`);
+  const pick = reply !== 'order';
+  return { reply, ...(judged === true && !pick ? { judged } : {}), items: items.map((x) => {
+    if (!isObject(x) || (x.file && !FILE.test(x.file))) throw wrong('Something to pick or put in order is broken.');
+    return { name: text(x.name, pick ? LIMITS.option : LIMITS.item, 'A name'), file: x.file || null, ...(pick && x.right === true ? { right: true } : {}) };
   }) };
 }
 function cleanMedia(given, kinds) {
@@ -131,18 +177,40 @@ function cleanMedia(given, kinds) {
 export function cleanBoard(board) {
   if (!isObject(board) || !Array.isArray(board.rounds)) throw wrong("That isn't a board.");
   if (board.rounds.length < 1 || board.rounds.length > LIMITS.rounds) throw wrong(`A game has 1 to ${LIMITS.rounds} boards.`);
-  const intro = board.intro ?? [];
-  if (!Array.isArray(intro) || intro.length > MOST.slides) throw wrong(`There are at most ${MOST.slides} rules slides.`);
+  const before = (name, what) => {
+    const slides = board[name] ?? [];
+    if (!Array.isArray(slides) || slides.length > MOST.slides) throw wrong(`There are at most ${MOST.slides} ${what}.`);
+    return slides.length ? { [name]: slides.map(cleanSlide) } : {};
+  };
   const cards = cleanCards(board.cards, { wrong, text });
   return {
     title: text(board.title, LIMITS.title, 'The title').trim() || 'Untitled board', rounds: board.rounds.map(cleanRound),
-    ...(intro.length ? { intro: intro.map(cleanSlide) } : {}), ...(board.final ? { final: cleanFinal(board.final) } : {}), ...(cards.length ? { cards } : {}),
+    ...before('cover', 'title pages'), ...before('intro', 'rules slides'), ...(board.final ? { final: cleanFinal(board.final) } : {}), ...(cards.length ? { cards } : {}),
   };
 }
-function cleanFinal(final) {
-  if (!isObject(final) || !Number.isInteger(final.cap) || final.cap < 0 || final.cap > LIMITS.cap) throw wrong(`The most anyone may wager is a whole number up to ${LIMITS.cap}.`);
-  return { name: text(final.name, LIMITS.category, 'The final round’s name'), cap: final.cap, question: cleanSlide(final.question), answer: cleanSlide(final.answer), ...cleanMore(final.more), ...cleanReply(final, ['order']) };
+const whole = (n, from, to, what) => { if (!Number.isInteger(n) || n < from || n > to) throw wrong(`${what} is a whole number from ${from} to ${to}.`); return n; };
+function cleanFinal(given) {
+  const final = isObject(given) ? readFinal(given) : null;
+  if (!final || !Array.isArray(final.steps)) throw wrong('The final question is broken.');
+  if (final.steps.length > LIMITS.steps) throw wrong(`A final has at most ${LIMITS.steps} steps.`);
+  return { name: text(final.name, LIMITS.category, 'The final round’s name'), steps: final.steps.map(cleanStep) };
 }
+function cleanStep(step) {
+  if (!isObject(step)) throw wrong('A step of the final is broken.');
+  if (step.type === 'wager') {
+    if (!Object.hasOwn(WAGERS, step.limit)) throw wrong('A wager needs a limit.');
+    return { type: 'wager', least: whole(step.least, 0, LIMITS.cap, 'The least anyone may wager'), cap: whole(step.cap, 0, LIMITS.cap, 'The most anyone may wager'), limit: step.limit };
+  }
+  const slides = { question: cleanSlide(step.question), answer: cleanSlide(step.answer), ...cleanMore(step.more) };
+  if (step.type === 'slides') return { type: 'slides', ...slides };
+  if (step.type !== 'question' || !['points', 'wager'].includes(step.worth)) throw wrong('A step of the final is of an unknown kind.');
+  if (!Array.isArray(step.pays) || !step.pays.length || step.pays.length > LIMITS.pays) throw wrong(`There are 1 to ${LIMITS.pays} places with points.`);
+  return {
+    type: 'question', name: text(step.name, LIMITS.category, 'A question’s name'), worth: step.worth, value: whole(step.value, 0, LIMITS.value, 'What a question is worth'),
+    pays: step.pays.map((x) => whole(x, -LIMITS.percent, LIMITS.percent, 'What a place gets, in percent,')), ...slides, ...cleanReply(step, Object.keys(FINAL_REPLIES)),
+  };
+}
+const isColor = (x) => (Number.isInteger(x) && x >= 0 && x < 8) || (typeof x === 'string' && /^#[0-9a-f]{6}$/i.test(x));
 function cleanRound(round) {
   if (!isObject(round) || round.type !== 'grid' || !Array.isArray(round.categories)) throw wrong("That isn't a board.");
   const { categories } = round;
@@ -155,10 +223,10 @@ function cleanRound(round) {
       categories: categories.map((category) => {
         if (!isObject(category) || !Array.isArray(category.clues) || category.clues.length !== rows) throw wrong('Every category needs the same number of clues.');
         return {
-          name: text(category.name, LIMITS.category, 'A category name'),
+          name: text(category.name, LIMITS.category, 'A category name'), ...(isColor(category.color) ? { color: category.color } : {}),
           clues: category.clues.map((clue) => {
             if (!isObject(clue) || !Number.isInteger(clue.value) || clue.value < 0 || clue.value > LIMITS.value) throw wrong(`Points are whole numbers from 0 to ${LIMITS.value}.`);
-            return { value: clue.value, question: cleanSlide(clue.question), answer: cleanSlide(clue.answer), ...cleanMore(clue.more), ...cleanReply(clue, Object.keys(REPLIES)) };
+            return { value: clue.value, question: cleanSlide(clue.question), answer: cleanSlide(clue.answer), ...cleanMore(clue.more), ...cleanReply(clue, Object.keys(REPLIES)), ...(clue.double === true ? { double: true } : {}) };
           }),
         };
       }),

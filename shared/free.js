@@ -29,7 +29,7 @@ export const BG = '#2a2147';
 /** The clicks at which something happens on a slide, in order. */
 export const stepsOf = (slide) => (slide.layout === 'free' ? [...new Set(slide.objs.flatMap((o) => [o.step, o.until, o.play, ...(o.paras ?? []).map((p) => p.step)]))].filter((n) => n > 0).sort((a, b) => a - b) : []);
 /** What a slide shows after click `step`. Lines still to come keep their room, but not their words. */
-export const atStep = (slide, step) => ({ ...slide, objs: slide.objs.filter((o) => o.step <= step && !(o.until <= step)).map((o) => (o.paras?.some((p) => p.step > step)
+export const atStep = (slide, step) => (slide.layout !== 'free' ? slide : { ...slide, objs: slide.objs.filter((o) => o.step <= step && !(o.until <= step)).map((o) => (o.paras?.some((p) => p.step > step)
   ? { ...o, paras: o.paras.map((p) => (p.step > step ? { ...p, off: true, runs: p.runs.map((r) => ({ ...r, t: r.t.replace(/\S/gu, 'n') })) } : p)) } : o)) });
 /** The click that starts a sound or video. */
 export const startOf = (o) => Math.max(o.step, o.play ?? 0);

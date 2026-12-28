@@ -40,6 +40,41 @@ export function splice(paras, a, b, text) {
   return { paras: [...paras.slice(0, a.p), ...made, ...paras.slice(b.p + 1)], at };
 }
 
+// Lines that come in by a click. Lines with the same `step` come in together. Empty lines have none, and don't count.
+
+const written = (para) => para.runs.some((r) => r.t.trim());
+/** For each line, whether it comes in together with the one above it. */
+export function withAbove(paras) {
+  let above = null;
+  return paras.map((p) => { if (!written(p)) return false; const same = above !== null && (p.step ?? 0) === above; above = p.step ?? 0; return same; });
+}
+/** One click after another, from `start` (when the box itself comes in, and its first line with it). A line marked in `together` comes with the one above. */
+export function numberLines(paras, start = 0, together = []) {
+  let n = start;
+  let first = true;
+  return paras.map(({ step, ...p }, i) => {
+    if (!written(p)) return p;
+    if (!(first && start && i === 0) && (first || !together[i])) n++;
+    first = false;
+    return n > start ? { ...p, step: n } : p;
+  });
+}
+/** `withAbove` for lines that were changed: found again by their words. A new line between two that come in together joins them. */
+export function stillTogether(was, now) {
+  const text = (p) => p.runs.map((r) => r.t).join('');
+  const flags = withAbove(was);
+  const old = was.map((p, i) => ({ t: text(p), f: flags[i], w: written(p) })).filter((x) => x.w);
+  const next = now.map((p, i) => ({ t: text(p), i, w: written(p) })).filter((x) => x.w);
+  const least = Math.min(old.length, next.length);
+  let [a, z] = [0, 0];
+  while (a < least && old[a].t === next[a].t) a++;
+  while (z < least - a && old.at(-1 - z).t === next.at(-1 - z).t) z++;
+  const after = z ? old.at(-z).f : false;
+  const out = now.map(() => false);
+  next.forEach((x, k) => { out[x.i] = k >= next.length - z ? old[old.length - (next.length - k)].f : k < old.length - z ? old[k].f : after; });
+  return out;
+}
+
 /**
  * Reads what's typed in a text box back, whatever the browser made of it. Only our own `data-f` counts as a look.
  * `marks` are { node, offset }, and come back in `at` as places.

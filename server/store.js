@@ -26,6 +26,9 @@ export class Store {
       CREATE INDEX IF NOT EXISTS boards_by_user ON boards (user, changed);
       CREATE TABLE IF NOT EXISTS media (
         file TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, bytes INTEGER NOT NULL, created INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS results (
+        id TEXT PRIMARY KEY, board TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE, played INTEGER NOT NULL, body TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS results_by_board ON results (board, played);
       CREATE TABLE IF NOT EXISTS games (code TEXT PRIMARY KEY, body TEXT NOT NULL, changed INTEGER NOT NULL);`);
   }
   #sql(sql) {
@@ -76,7 +79,7 @@ export class Store {
   // Boards. Every method takes the person's id, so nobody reaches another's.
 
   boards(user) {
-    return this.#sql('SELECT id, title, body, changed FROM boards WHERE user = ? ORDER BY changed DESC').all(user).map(({ body, ...rest }) => ({ ...rest, board: JSON.parse(body) }));
+    return this.#sql('SELECT id, title, body, changed, (SELECT count(*) FROM results WHERE board = boards.id) AS games FROM boards WHERE user = ? ORDER BY changed DESC').all(user).map(({ body, ...rest }) => ({ ...rest, board: JSON.parse(body) }));
   }
   board(user, id) {
     const row = this.#sql('SELECT id, version, body FROM boards WHERE id = ? AND user = ?').get(id, user);
@@ -95,6 +98,19 @@ export class Store {
     return changes ? version + 1 : null;
   }
   deleteBoard(user, id) { return this.#sql('DELETE FROM boards WHERE id = ? AND user = ?').run(id, user).changes > 0; }
+
+  // Results of games that were played. They belong to a board, and go with it.
+
+  /** The newest 100 are kept. Nothing happens if the board is gone. */
+  keepResult(user, board, id, result, now = Date.now()) {
+    if (!this.#sql('SELECT 1 FROM boards WHERE id = ? AND user = ?').get(board, user)) return;
+    this.#sql('INSERT INTO results (id, board, played, body) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET body = excluded.body').run(id, board, now, JSON.stringify(result));
+    this.#sql('DELETE FROM results WHERE board = ? AND id NOT IN (SELECT id FROM results WHERE board = ? ORDER BY played DESC LIMIT 100)').run(board, board);
+  }
+  results(user, board) {
+    return this.#sql('SELECT r.id, r.played, r.body FROM results r JOIN boards b ON b.id = r.board WHERE b.id = ? AND b.user = ? ORDER BY r.played DESC').all(board, user).map(({ body, ...rest }) => ({ ...rest, ...JSON.parse(body) }));
+  }
+  deleteResult(user, id) { return this.#sql('DELETE FROM results WHERE id = ? AND board IN (SELECT id FROM boards WHERE user = ?)').run(id, user).changes > 0; }
 
   // Uploads
 

@@ -3,7 +3,7 @@
 // Buzzing is fair to slow connections. Every page works out the server's time (site/lib/live.js) and says when its button was
 // pressed. The first press to arrive opens a short wait, long enough for an earlier press on a slower line, and then the earliest
 // one wins. A page can't claim any time it likes: no earlier than its own measured delay allows, and never later than now.
-import { createHash, randomInt } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import * as rules from './game.js';
 import { problem } from './problem.js';
 
@@ -13,9 +13,11 @@ export const TIMING = {
   loading: 6000, // the longest to wait for slow pictures and videos
   minWait: 40, maxWait: 300, // for presses still on their way
   slack: 40, // how much a delay may vary from what was measured
+  late: 350, // how long after a countdown answers still count
   early: 500, // pressing too soon locks your buzzer for this long
   ping: 2500,
   forget: 12 * 3600_000, // a game nobody has touched
+  trial: 60_000, // a practice game nobody has open: long enough for a reload
 };
 const LIMITS = { games: 100, pages: 100, perSecond: 40, picture: 5e6, pictures: 60e6, perQuestion: 12 }; // pictures: bytes in a whole game
 const hash = (secret) => createHash('sha256').update(secret).digest('hex');
@@ -26,7 +28,7 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
   const rooms = new Map();
 
   function open(game) {
-    const room = { game, pages: new Set(), used: Date.now(), presses: [], pressTimer: null, loadTimer: null, saveTimer: null, locked: new Map(), pictures: new Map(), pictureBytes: 0 };
+    const room = { game, pages: new Set(), used: Date.now(), presses: [], pressTimer: null, loadTimer: null, clockTimer: null, saveTimer: null, trialTimer: null, locked: new Map(), pictures: new Map(), pictureBytes: 0 };
     rooms.set(game.code, room);
     return room;
   }
@@ -37,7 +39,7 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
   }
   const save = (room) => {
     room.used = Date.now();
-    if (!store || room.saveTimer) return;
+    if (!store || room.game.trial || room.saveTimer) return;
     room.saveTimer = setTimeout(() => { room.saveTimer = null; store.saveGame(room.game.code, room.game); }, 500);
   };
   const online = (room) => { const ids = new Set([...room.pages].map((p) => p.player)); return (player) => ids.has(player.id); };
@@ -45,7 +47,19 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
     const isOnline = online(room);
     for (const page of only ? [only] : room.pages) page.send({ t: 'state', state: rules.view(room.game, { host: page.host, you: page.player, online: isOnline }) });
   }
-  const changed = (room) => { save(room); update(room); };
+  const changed = (room) => { runClock(room); save(room); update(room); };
+  /** Ends the countdown a little late, as what was pressed or sent in the last moment is still on its way. */
+  function runClock(room) {
+    clearTimeout(room.clockTimer);
+    const { game } = room;
+    if (!game.clue?.timer) return;
+    room.clockTimer = setTimeout(() => {
+      if (!game.clue?.timer) return;
+      if (room.pressTimer || game.clue.timer.ends + timing.late > now() + 5) return runClock(room);
+      rules.timeUp(game);
+      changed(room);
+    }, Math.max(room.pressTimer ? 50 : 0, game.clue.timer.ends + timing.late - now()));
+  }
 
   // Showing a clue
 
@@ -121,21 +135,28 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
     start: (room) => { rules.start(room.game); load(room); },
     intro: (room) => { rules.intro(room.game); load(room); },
     round: (room, m) => rules.setRound(room.game, m.n),
-    final: (room) => rules.startFinal(room.game),
-    finalQuestion: (room) => { rules.finalQuestion(room.game); load(room); },
+    final: (room) => { rules.startFinal(room.game); load(room); },
+    onward: (room) => { rules.onward(room.game); load(room); },
+    undo: (room) => rules.undo(room.game, soon()),
     lockFinal: (room, m) => rules.lockFinal(room.game, m.locked === true),
     reply: (room, m) => rules.setReply(room.game, m.kind),
     markSent: (room, m) => rules.markSent(room.game, m.n, m.share),
     markPlaces: (room, m) => rules.markPlaces(room.game, m.ids),
     markByCloseness: (room) => rules.markByCloseness(room.game),
     mark: (room, m) => rules.mark(room.game, m.id, m.share),
-    give: (room, m) => rules.give(room.game, m.id, m.share),
+    give: (room, m) => rules.give(room.game, m.id, { share: m.share, points: m.points }),
     call: (room, m) => rules.callOn(room.game, m.player, now()),
     giveCard: (room, m) => rules.giveCard(room.game, m.player, m.card, m.add === true),
     flip: (room) => rules.flip(room.game),
     roll: (room, m) => rules.roll(room.game, m.from, m.to),
     drawPlayer: (room) => rules.drawPlayer(room.game),
-    finish: (room) => rules.finish(room.game),
+    timer: (room, m) => rules.setTimer(room.game, m.seconds ?? null, soon()),
+    dailyFor: (room, m) => rules.dailyFor(room.game, m.id),
+    dailyWager: (room, m) => rules.dailyWager(room.game, null, m.n),
+    dailyGo: (room) => { rules.dailyGo(room.game); load(room); },
+    rightOption: (room, m) => rules.rightOption(room.game, m.n),
+    markNumbers: (room, m) => rules.markNumbers(room.game, m.target ?? null),
+    finish: (room) => { rules.finish(room.game); keep(room); },
     resume: (room) => rules.resume(room.game),
     pick: (room, m) => pick(room, m.c, m.r),
     open: (room) => rules.openBuzzers(room.game, soon()),
@@ -150,7 +171,7 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
     turn: (room, m) => rules.setTurn(room.game, m.id ?? null),
     media: (room, m) => rules.setMedia(room.game, m.action, m.action === 'pause' ? now() : soon(), m.pos),
   };
-  const keepsPresses = new Set(['settings', 'renameTeam', 'score', 'turn', 'media', 'next', 'back', 'give', 'giveCard', 'flip', 'roll', 'drawPlayer']);
+  const keepsPresses = new Set(['settings', 'timer', 'renameTeam', 'score', 'turn', 'media', 'next', 'back', 'give', 'giveCard', 'flip', 'roll', 'drawPlayer']);
   function somebody(room, id) {
     const player = rules.playerById(room.game, id);
     if (!player) throw problem("They aren't in this game.");
@@ -167,9 +188,9 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
   }
 
   /** Only pictures this player uploaded for this very question. */
-  function sendIn(room, player, { text, files = [], order }) {
+  function sendIn(room, player, { text, files = [], order, option }) {
     if (!Array.isArray(files) || files.some((x) => { const p = room.pictures.get(x); return p?.player !== player.id || p.seq !== room.game.clue?.seq; })) throw problem('Add your pictures again.');
-    rules.sendIn(room.game, player, { text, files: [...new Set(files)], order }, now());
+    rules.sendIn(room.game, player, { text, files: [...new Set(files)], order, option }, now());
   }
 
   function receive(room, page, m) {
@@ -200,9 +221,12 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
     if (!player) return;
     if (m.t === 'buzz') return press(room, page, m.at);
     if (m.t === 'rename') rules.rename(room.game, player, m.name);
+    else if (m.t === 'wager' && room.game.clue?.daily) rules.dailyWager(room.game, player, m.n);
     else if (m.t === 'wager') rules.wager(room.game, player, m.n);
     else if (m.t === 'write') rules.write(room.game, player, m.order ?? m.text);
     else if (m.t === 'send') sendIn(room, player, m);
+    else if (m.t === 'option') rules.pickOption(room.game, player, m.n, soon());
+    else if (m.t === 'spot') rules.pointAt(room.game, player, m.x, m.y);
     else if (m.t === 'choose') rules.chooseCard(room.game, player, m.card);
     else if (m.t === 'card') rules.useCard(room.game, player, m.card, m.target ?? null);
     else if (m.t === 'team' && room.game.phase === 'lobby') rules.setTeam(room.game, player, m.team);
@@ -220,30 +244,49 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
   }
   const pinger = setInterval(() => { for (const room of rooms.values()) ping(room); }, timing.ping);
 
+  /** Keeps the results with the board. Finishing again, after going back to the board, replaces them. */
+  function keep(room) {
+    const { game } = room;
+    if (!store || game.trial || !game.from || !game.log?.length) return;
+    game.kept ??= randomUUID();
+    store.keepResult(game.host, game.from, game.kept, rules.results(game));
+  }
+
+  /** A practice game goes away once nobody has it open. */
+  function leave(room) {
+    clearTimeout(room.trialTimer);
+    if (room.game.trial && room.pages.size === 0) room.trialTimer = setTimeout(() => { if (room.pages.size === 0) drop(room); }, timing.trial);
+  }
+
   function drop(room) {
-    for (const timer of ['pressTimer', 'loadTimer', 'saveTimer']) clearTimeout(room[timer]);
+    if (['board', 'clue'].includes(room.game.phase)) keep(room);
+    for (const timer of ['pressTimer', 'loadTimer', 'clockTimer', 'saveTimer', 'trialTimer']) clearTimeout(room[timer]);
     rooms.delete(room.game.code);
     store?.deleteGame(room.game.code);
     for (const page of [...room.pages]) { page.send({ t: 'closed' }); page.end(); }
   }
 
   for (const game of store?.games() ?? []) {
-    const room = open(game);
+    const room = open(rules.upgrade(game));
+    runClock(room);
     if (game.clue?.stage === 'loading') room.loadTimer = setTimeout(() => showNow(room), timing.loading);
   }
 
   return {
-    create(host, board) {
+    /** `from` is the id of the board it's a copy of. `trial`: only for practice, so it isn't listed or kept, and there's one at a time. */
+    create(host, board, from = null, trial = false) {
+      if (trial) for (const room of [...rooms.values()]) if (room.game.trial && room.game.host === host) drop(room);
       if (rooms.size >= LIMITS.games) throw problem('Too many games are running. Try again later.', 503);
       let code;
       do code = Array.from({ length: 4 }, () => LETTERS[randomInt(LETTERS.length)]).join(''); while (rooms.has(code));
-      const room = open(rules.newGame({ code, host, board }));
+      const room = open({ ...rules.newGame({ code, host, board }), from, ...(trial && { trial }) });
       save(room);
+      leave(room);
       return code;
     },
     /** What someone who only has the code may know. */
     about: (code) => { const { game } = get(code); return { code: game.code, title: game.board.title, phase: game.phase, players: game.players.length }; },
-    hostedBy: (user) => [...rooms.values()].filter((r) => r.game.host === user).map(({ game }) => ({ code: game.code, title: game.board.title, phase: game.phase, players: game.players.length })),
+    hostedBy: (user, trials = false) => [...rooms.values()].filter((r) => r.game.host === user && (trials || !r.game.trial)).map(({ game }) => ({ code: game.code, title: game.board.title, phase: game.phase, players: game.players.length })),
     end(code, user) {
       const room = get(code);
       if (room.game.host !== user) throw problem('Only the host can do that.', 403);
@@ -294,6 +337,7 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
         gone() {
           if (!room.pages.delete(page) || !rooms.has(room.game.code)) return;
           room.used = Date.now();
+          leave(room);
           if (page.player) update(room);
           const waiting = [...room.pages].filter((p) => p.player || p.host);
           if (room.game.clue?.stage === 'loading' && waiting.length && waiting.every((p) => p.ready === room.game.clue.seq)) showNow(room);
@@ -305,8 +349,8 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
     stop() {
       clearInterval(pinger);
       for (const room of rooms.values()) {
-        for (const timer of ['pressTimer', 'loadTimer', 'saveTimer']) clearTimeout(room[timer]);
-        store?.saveGame(room.game.code, room.game);
+        for (const timer of ['pressTimer', 'loadTimer', 'clockTimer', 'saveTimer', 'trialTimer']) clearTimeout(room[timer]);
+        if (!room.game.trial) store?.saveGame(room.game.code, room.game);
         for (const page of [...room.pages]) page.end();
       }
       rooms.clear();

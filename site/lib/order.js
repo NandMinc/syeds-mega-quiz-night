@@ -36,20 +36,22 @@ export function makeOrder(send) {
   const [title, note] = [h('h2'), h('p')];
   const list = h('ol.order');
   const button = h('button.button.primary.big');
-  const el = h('section.reply', { hidden: true }, h('form.panel', { onsubmit(event) { event.preventDefault(); send(order()); } }, title, note, list, button));
-  let [seq, live, off] = [null, false, false];
+  const el = h('section.reply', { hidden: true }, h('form.panel', { onsubmit(event) { event.preventDefault(); touched = false; send(order()); } }, title, note, list, button));
+  let [seq, live, off, touched] = [null, false, false, false]; // `touched`: moved something since it was last sent
   const order = () => [...list.children].map((x) => Number(x.dataset.id));
-  const moved = () => { ends(); if (live) send(order()); };
+  const moved = () => { touched = true; ends(); if (live) send(order()); };
   function ends() { [...list.children].forEach((x, i, all) => { x.querySelector('.up').disabled = off || i === 0; x.querySelector('.down').disabled = off || i === all.length - 1; x.querySelector('.grip').disabled = off; }); }
   const step = (row, way) => { if (way < 0) row.previousElementSibling?.before(row); else row.nextElementSibling?.after(row); moved(); const same = row.querySelector(way < 0 ? '.up' : '.down'); (same.disabled ? row.querySelector(way < 0 ? '.down' : '.up') : same).focus(); };
   sortable(list, moved);
   return {
     el,
+    /** Time is up: what they've moved but not sent goes as it is. */
+    flush() { if (touched && !el.hidden && !off) { touched = false; send(order()); } },
     /** null hides it. `live`: every move is sent by itself. `done`: only the title is left, as their order is in the list below. */
     update(d) {
       el.hidden = !d;
       if (!d) return;
-      if (seq !== d.seq) { seq = d.seq; list.replaceChildren(); }
+      if (seq !== d.seq) { seq = d.seq; touched = false; list.replaceChildren(); }
       if (d.items && !list.children.length) {
         const sorted = d.mine ? d.mine.map((id) => d.items.find((x) => x.id === id)) : d.items;
         list.append(...sorted.map((x) => {

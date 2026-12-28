@@ -102,7 +102,7 @@ describe('a whole game', () => {
     ann.send('wager', { n: 300 });
     await host.until((s) => s.final?.wagered.length === 1);
     assert.equal(bob.state.final.sheets[ann.state.you], undefined);
-    host.send('finalQuestion');
+    host.send('onward');
     await ann.until((s) => s.clue?.stage === 'writing');
     ann.send('write', { text: 'mine' });
     await host.until((s) => s.final.sheets[ann.state.you].answer === 'mine');

@@ -1,9 +1,9 @@
 // Turns a PowerPoint or Google Slides quiz into a board. lib/pptx.js reads the slides, lib/deck.js works out which is what.
-import { cleanBoard, emptyClue, emptySlide, LIMITS, roundName, setSlides, slidesOf } from '/shared/board.js';
+import { cleanBoard, emptyClue, emptySlide, emptyStep, LIMITS, roundName, setSlides, slidesOf } from '/shared/board.js';
 import { MOST } from '/shared/free.js';
 import { api, h, toast } from '../lib/dom.js';
 import { makeSheet } from '../lib/free.js';
-import { itemsFrom, LEAST, sortDeck, tidy, wantsOrder, wantsPicture } from '../lib/deck.js';
+import { itemsFrom, LEAST, optionsFrom, sortDeck, tidy, wantsChoice, wantsOrder, wantsPicture, wantsSpot } from '../lib/deck.js';
 import { hasPicture, readDeck } from '../lib/pptx.js';
 import { upload } from '../lib/upload.js';
 
@@ -57,7 +57,8 @@ export async function importDeck(file, { say = () => {}, signal } = {}) {
   let done = 0;
   let sendIns = 0;
   const [sorted, unsorted] = [[], []]; // questions about putting things in order
-  const total = plan.intro.length + [...plan.rounds.flatMap((r) => r.columns.flatMap((c) => c.cells)), plan.final].reduce((n, x) => n + (x ? x.question.length + x.answer.length : 0), 0);
+  const [picks, unpicked, spots] = [[], [], []]; // about picking one, with the right one known or not, and about finding something
+  const total = plan.cover.length + plan.intro.length + [...plan.rounds.flatMap((r) => r.columns.flatMap((c) => c.cells)), plan.final].reduce((n, x) => n + (x ? x.question.length + x.answer.length : 0), 0);
   async function make(list) {
     const out = [];
     if (list.length > MOST.slides) miss(slides[list[MOST.slides]].n, `Slides after the first ${MOST.slides} of one part`);
@@ -74,15 +75,21 @@ export async function importDeck(file, { say = () => {}, signal } = {}) {
   async function fillIn(clue, x) {
     setSlides(clue, 'question', await make(x.question));
     setSlides(clue, 'answer', await make(x.answer));
-    if (wantsOrder(x.question.map((i) => slides[i].words.join(' ')).join(' '))) {
+    const said = x.question.map((i) => slides[i].words.join(' ')).join(' ');
+    if (wantsOrder(said)) {
       const { items, known } = itemsFrom(slidesOf(clue, 'question'), slidesOf(clue, 'answer'), LIMITS.items);
       if (items.length) { Object.assign(clue, { reply: 'order', ...(!known && { judged: true }), items: items.map((y) => ({ ...y, name: y.name.slice(0, LIMITS.item) })) }); (known ? sorted : unsorted).push(slides[x.question[0]].n); }
+    } else if (x.question.length && !wantsPicture(said)) {
+      const { items, known } = optionsFrom(slidesOf(clue, 'question'), slidesOf(clue, 'answer'), LIMITS.items);
+      // A list of lines is there to pick from. Pictures may just be pictures, so there it takes the words too
+      if (items.length && (!items[0].file || wantsChoice(said))) { Object.assign(clue, { reply: 'choice', items: items.map((y) => ({ ...y, name: y.name.slice(0, LIMITS.option) })) }); (known ? picks : unpicked).push(slides[x.question[0]].n); } else if (wantsSpot(said) && clue.question.objs?.some((o) => o.type === 'image')) { clue.reply = 'spot'; spots.push(slides[x.question[0]].n); }
     }
     if (/[*?!]/.test(x.label)) clue.question.notes = `On the board: ${x.label}\n${clue.question.notes ?? ''}`.trim();
     return clue;
   }
   const board = { title: tidy(file.name.replace(/\.pptx?$/i, '')).slice(0, LIMITS.title) || 'Imported board', rounds: [] };
   try {
+    if (plan.cover.length) board.cover = await make(plan.cover);
     if (plan.intro.length) board.intro = await make(plan.intro);
     for (const round of plan.rounds.slice(0, LIMITS.rounds)) {
       const categories = [];
@@ -101,7 +108,15 @@ export async function importDeck(file, { say = () => {}, signal } = {}) {
     if (plan.final) {
       const said = [...plan.final.question, ...plan.final.answer].map((i) => /(?:up to|max(?:imum)?(?: of)?)\s*[$€£]?\s*(\d[\d,]*)/i.exec(slides[i].words.join(' '))?.[1]).find(Boolean);
       const top = Math.max(...board.rounds.flatMap((r) => r.categories.flatMap((c) => c.clues.map((x) => x.value))));
-      board.final = await fillIn({ name: '', cap: Math.min(LIMITS.cap, said ? Number(said.replace(/,/g, '')) : top), question: emptySlide(), answer: emptySlide() }, { ...plan.final, label: '' });
+      const cap = Math.min(LIMITS.cap, said ? Number(said.replace(/,/g, '')) : top);
+      // Slides up to the one that asks for wagers come before those, and the others go with the question
+      const asks = plan.final.question.findIndex((i) => /\bwagers?\b/i.test(slides[i].words.join(' ')));
+      const first = asks >= 0 && asks < plan.final.question.length - 1 ? plan.final.question.slice(0, asks + 1) : [];
+      const last = emptyStep('question', Math.min(LIMITS.value, cap));
+      const steps = [emptyStep('wager', cap), last];
+      if (first.length) { const shown = emptyStep('slides'); setSlides(shown, 'question', await make(first)); steps.unshift(shown); }
+      await fillIn(last, { ...plan.final, question: plan.final.question.slice(first.length), label: '' });
+      board.final = { name: '', steps };
     }
   } finally { bench.remove(); }
 
@@ -124,9 +139,12 @@ export async function importDeck(file, { say = () => {}, signal } = {}) {
   if (sendIns) notes.push(`${sendIns} ${sendIns === 1 ? 'question asks' : 'questions ask'} for a picture, so players send one in there instead of buzzing. You can change that in the question.`);
   if (sorted.length) notes.push(`Players put things in order for the ${sorted.length === 1 ? 'question' : 'questions'} on ${list(sorted)}. The right order comes from the answer’s slide, so check it.`);
   if (unsorted.length) notes.push(`Players put things in order for the ${unsorted.length === 1 ? 'question' : 'questions'} on ${list(unsorted)}, but the right order wasn’t clear, so the host picks who did best. You can set an order in the question instead.`);
+  if (picks.length) notes.push(`Whoever buzzes picks an option for the ${picks.length === 1 ? 'question' : 'questions'} on ${list(picks)}. The right one comes from the answer’s slide, so check it.`);
+  if (unpicked.length) notes.push(`Whoever buzzes picks an option for the ${unpicked.length === 1 ? 'question' : 'questions'} on ${list(unpicked)}, but the slides don’t say which is right. Tick it in the question, or the host judges.`);
+  if (spots.length) notes.push(`Whoever buzzes clicks a spot on the slide for the ${spots.length === 1 ? 'question' : 'questions'} on ${list(spots)}.`);
   if (plan.left.length) notes.push(`Left out, as nothing leads to them: ${list(plan.left.map((i) => slides[i].n))}.`);
   for (const [what, on] of missed) notes.push(`${what}: ${list(on)}.`);
-  return { id, questions: cells.filter((x) => x.question.length).length, rounds: clean.rounds.length, intro: clean.intro?.length ?? 0, final: Boolean(clean.final), notes };
+  return { id, questions: cells.filter((x) => x.question.length).length, rounds: clean.rounds.length, cover: Boolean(clean.cover), intro: clean.intro?.length ?? 0, final: Boolean(clean.final), notes };
 }
 
 const slidesId = (link) => /docs\.google\.com\/presentation\/(?:u\/\d+\/)?d\/([\w-]{20,100})/.exec(link)?.[1];
@@ -150,7 +168,7 @@ export function openImport() {
       const file = typeof source === 'function' ? await source() : source;
       if (/\.ppt$/i.test(file.name)) throw new Error('That’s the old PowerPoint kind. Save it as .pptx first.');
       const made = await importDeck(file, { signal: work.signal, say: (words) => { status.textContent = words; } });
-      const parts = [`${made.questions} ${made.questions === 1 ? 'question' : 'questions'} on ${made.rounds} ${made.rounds === 1 ? 'board' : 'boards'}`, made.intro && `${made.intro} rules ${made.intro === 1 ? 'slide' : 'slides'}`, made.final && 'a final question'].filter(Boolean);
+      const parts = [`${made.questions} ${made.questions === 1 ? 'question' : 'questions'} on ${made.rounds} ${made.rounds === 1 ? 'board' : 'boards'}`, made.cover && 'a title page', made.intro && `${made.intro} rules ${made.intro === 1 ? 'slide' : 'slides'}`, made.final && 'a final question'].filter(Boolean);
       dialog.replaceChildren(h('h2', {}, 'It’s a board now'), h('p', {}, `${parts.join(', ')}.`), made.notes.length > 0 && h('div', {}, h('h3', {}, 'Worth checking'), h('ul.import-notes', {}, made.notes.map((x) => h('li', {}, x)))) || '', h('div.row.end', {}, close('Close'), h('a.button.primary', { href: `/edit/${made.id}` }, 'Open it')));
       dispatchEvent(new Event('boards'));
     } catch (error) {
