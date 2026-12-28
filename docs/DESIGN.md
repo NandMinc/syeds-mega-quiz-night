@@ -83,6 +83,8 @@ Friends make Jeopardy-style boards and play them together from different places,
 - Players have no account: `POST /api/games/CODE/picture` goes by the player's key, only while their picture is asked for. It takes
   pictures up to 5 MB, 12 per question and 60 MB per game, and they count for the host's space. They go a day after the game.
 - Pages redraw a picture before sending it, so a photo's hidden details (such as where it was taken) stay behind.
+- A player's own picture goes the same way (`POST /api/games/CODE/face`), at any moment: up to 2 MB, 15 per player and 60 MB per game. Pages make it
+  256 pixels square; a GIF stays as it is, so it moves. It's only `player.face` in that game, so it's gone with the game. The host can take it off in the lobby.
 - A question without an answer slide stays up when the host shows the answer.
 
 ## Gimmicks

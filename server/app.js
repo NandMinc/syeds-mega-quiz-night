@@ -85,6 +85,7 @@ export function createApp({ config, store, media, rooms }) {
     if ((match = is('GET', /^\/api\/games\/([A-Za-z]{4})$/))) return json(rooms.about(match[1]));
 
     if ((match = is('POST', /^\/api\/games\/([A-Za-z]{4})\/picture$/))) return json(await rooms.picture(match[1], request.headers['x-player'], request, media), 201);
+    if ((match = is('POST', /^\/api\/games\/([A-Za-z]{4})\/face$/))) return json(await rooms.face(match[1], request.headers['x-player'], request, media), 201);
 
     const user = person(request);
     if (!user) throw problem('Sign in first.', 401);
