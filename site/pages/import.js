@@ -44,7 +44,7 @@ export async function importDeck(file, { say = () => {}, signal } = {}) {
         canvas.getContext('2d').drawImage(bitmap, 0, 0);
         blob = await new Promise((done) => { canvas.toBlob(done, 'image/png'); });
       }
-      const media = await upload(blob, { signal, progress: (n) => say(`${now}, sending a file, ${n}%`) });
+      const media = await upload(blob, { signal, progress: (n) => say(`${now}, sending a file, ${n}%`), again: () => say(`${now}, a file didn’t get through. Trying again…`) });
       stop();
       return media.kind === 'video' && !await hasPicture(blob) ? { ...media, silent: true } : media;
     })());
