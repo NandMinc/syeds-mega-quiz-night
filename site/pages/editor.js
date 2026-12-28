@@ -11,6 +11,7 @@ import { makeSlide } from '../lib/slide.js';
 import { ACCEPT, fromLink, upload as send } from '../lib/upload.js';
 import { fromBoard, fromList } from './borrow.js';
 import { drawKit } from './kit.js';
+import { openPractice } from './practice.js';
 
 export async function editor(app, id) {
   let { board, version } = await api(`/api/boards/${id}`).catch((error) => { if (error.status === 401) location.href = '/'; throw error; });
@@ -61,16 +62,17 @@ export async function editor(app, id) {
   const flow = h('nav.flow', { 'aria-label': 'Parts of the game' });
   const section = h('div.part');
   const boardPart = [h('div.section-head', {}, progress, tools), h('div.edit-scroll', {}, grid), h('p.hint', {}, 'Click a square to write its question and answer. Empty squares can’t be picked in a game.')];
-  const host = h('button.button.primary', { onclick: tryTo(async () => {
+  async function saveNow() {
     // A save that's already going has the board as it was a moment ago, so wait for it and save what came after
     await save();
     for (let n = 0; saving && n < 150; n++) await new Promise((done) => { setTimeout(done, 100); });
     await save();
     if (dirty || saving) throw new Error('The board isn’t saved yet. Try again in a moment.');
-    location.href = `/host/${(await api('/api/games', { method: 'POST', body: { board: id } })).code}`;
-  }) }, 'Host this board');
+  }
+  const host = h('button.button.primary', { onclick: tryTo(async () => { await saveNow(); location.href = `/host/${(await api('/api/games', { method: 'POST', body: { board: id } })).code}`; }) }, 'Host this board');
+  const practice = h('button.button', { onclick: tryTo(async () => { await saveNow(); await openPractice(id); }) }, 'Preview board');
   app.replaceChildren(
-    h('header.bar.light', {}, logo(true), title, saved, themeSwitch(), host),
+    h('header.bar.light', {}, logo(true), title, saved, themeSwitch(), practice, host),
     h('main.editor', {}, flow, section));
 
   const rows = () => round.categories[0].clues.length;

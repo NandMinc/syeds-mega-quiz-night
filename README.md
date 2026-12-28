@@ -8,6 +8,7 @@ Make quiz boards and play them live with friends. One person hosts, and everyone
 - Closest number wins, also with Price Is Right rules, where going over is out
 - Daily Doubles, and a countdown on any question
 - Copy questions and whole categories between boards, or paste a list from a spreadsheet
+- Preview a board as a practice game, with the host’s screen and a player’s side by side
 - See any question the way players will, and choose each category’s colour
 - Results of every game, kept with the board
 - Gimmicks: items and classes you make up, like bringing a friend along or a character with perks. For anything else there are points by hand, dice, and letting someone answer

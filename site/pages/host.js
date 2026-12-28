@@ -25,7 +25,7 @@ export async function host(app, code) {
   const top = region('header.bar', (d) => [logo(true), h('span.bar-title', {}, d.title),
     d.phase !== 'lobby' && h('button.code-chip', { title: 'Copy the link', onclick: () => copy(`${location.origin}/${code}`, 'Link copied') }, h('span', {}, 'Code'), code),
     volumeControl(),
-    ['board', 'clue'].includes(d.phase) && h('button.button.dark', { onclick: async () => { if (await ask('Finish the game?', { text: 'Everyone sees the final scores, and they’re kept with your board. You can come back to the board after.', yes: 'Finish' })) send('finish'); } }, 'Finish')]);
+    ['board', 'clue'].includes(d.phase) && h('button.button.dark', { onclick: async () => { if (await ask('Finish the game?', { text: `Everyone sees the final scores${s.trial ? '' : ', and they’re kept with your board'}. You can come back to the board after.`, yes: 'Finish' })) send('finish'); } }, 'Finish')]);
 
   // Lobby
 
@@ -212,7 +212,7 @@ export async function host(app, code) {
     d.cards.length > 0 && h('div.hands', {}, h('h3', {}, 'Who has what'), h('ul', {}, d.players.map((p) => h('li', {}, h('strong', {}, p.name), h('div.row', {},
       p.hand.map(({ card, left }) => ({ card: d.cards.find((x) => x.id === card), left })).filter((x) => x.card).map(({ card, left }) => h('button.button.dark', { title: 'Take it away, or give one more use', onclick: async () => { const add = await pickOne(`${p.name}: ${card.name}`, [{ value: 'more', name: 'One more use' }, { value: 'less', name: 'Take it away' }], card.text); if (add) send('giveCard', { player: p.id, card: card.id, add: add === 'more' }); } }, left === null ? card.name : `${card.name} (${left})`)),
       h('button.button.dark', { 'aria-label': `Give ${p.name} something`, onclick: async () => { const card = await pickOne(`Give ${p.name}`, d.cards.map((x) => ({ value: x.id, name: x.name, about: x.text }))); if (card) send('giveCard', { player: p.id, card, add: true }); } }, '+'))))))]);
-  const over = region('section.controls', () => [h('h2', {}, 'Game over'), h('p', {}, 'The scores are kept. Find them with your boards, under Results.'), h('button.control.go', { onclick: () => { location.href = '/'; } }, 'Back to your boards'), h('button.control', { onclick: () => send('resume') }, 'Return to the board')]);
+  const over = region('section.controls', () => [h('h2', {}, 'Game over'), h('p', {}, s.trial ? 'This was a practice game, so the scores aren’t kept.' : 'The scores are kept. Find them with your boards, under Results.'), h('button.control.go', { onclick: () => { location.href = '/'; } }, s.trial ? 'Back to the editor' : 'Back to your boards'), h('button.control', { onclick: () => send('resume') }, 'Return to the board')]);
 
   const stage = h('div.stage');
   const side = h('aside.side');

@@ -296,3 +296,39 @@ it('a whole category comes over with its colour, and takes this board’s points
   from.clues[0].question.text = 'changed';
   assert.equal(round.categories[0].clues[0].question.text, 'Q1');
 });
+
+it('a practice game isn’t listed or kept, there’s one at a time, and it goes when nobody has it open', async () => {
+  const kept = [];
+  const store = { games: () => [], saveGame: (code) => kept.push(code), deleteGame() {}, keepResult: () => kept.push('result') };
+  const rooms = makeRooms({ store, timing: { ...TIMING, trial: 40 } });
+  const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+  const board = emptyBoard('T');
+  board.rounds[0].categories[0].clues[0].question.text = 'Q';
+  try {
+    const first = rooms.create('h', cleanBoard(board), 'b', true);
+    const code = rooms.create('h', cleanBoard(board), 'b', true);
+    assert.throws(() => rooms.about(first), /no game/);
+    assert.deepEqual(rooms.hostedBy('h'), []);
+    assert.deepEqual(rooms.hostedBy('h', true).map((x) => x.code), [code]);
+    let state;
+    const open = () => rooms.connect(code, { host: 'h', send: (m) => { if (m.t === 'state') ({ state } = m); }, end() {} });
+    const page = open();
+    const player = rooms.connect(code, { send() {}, end() {} });
+    player.receive({ t: 'join', key: 'k'.repeat(24), name: 'Test' });
+    page.receive({ t: 'start' });
+    page.receive({ t: 'score', id: state.players[0].id, score: 100 });
+    page.receive({ t: 'finish' });
+    assert.equal(state.trial, true);
+    page.gone();
+    player.gone();
+    await wait(10);
+    const again = open(); // a reload
+    await wait(80);
+    assert.equal(rooms.about(code).code, code);
+    again.gone();
+    await wait(80);
+    assert.throws(() => rooms.about(code), /no game/);
+    rooms.create('h', cleanBoard(board), 'b', true);
+  } finally { rooms.stop(); }
+  assert.deepEqual(kept, []);
+});

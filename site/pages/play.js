@@ -6,8 +6,12 @@ import { boardData, connection, makeBoard, makeClue, makeNews, makeOptions, make
 import { makeOrder } from '../lib/order.js';
 import { ACCEPT, sendPicture } from '../lib/upload.js';
 
+/** The player in a practice game (practice.js) joins by itself, and isn't the person whose browser it is. */
+const TEST = new URLSearchParams(location.search).has('test') ? 'test-player-of-a-practice-game' : null;
+
 /** Says who this browser is, so a reload or a lost connection keeps your seat. */
 function myKey() {
+  if (TEST) return TEST;
   let key = localStorage.getItem('player');
   if (!key) {
     key = [...crypto.getRandomValues(new Uint8Array(20))].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -30,7 +34,7 @@ export async function play(app, code) {
     status: lost.status,
     message(m) {
       if (m.t === 'open') live.send({ t: 'join', key: myKey() });
-      if (m.t === 'who') askName();
+      if (m.t === 'who') { if (TEST) live.send({ t: 'join', key: TEST, name: 'Test player' }); else askName(); }
       if (m.t === 'error') { toast(m.message, true); if (!s) askName(); }
       if (m.t === 'early') { early = m.until; pressed = null; buzzerState(); }
       if (m.t === 'kicked') leave('You were removed', 'The host took you out of this game.');
@@ -47,7 +51,7 @@ export async function play(app, code) {
     name.focus();
   }
 
-  const changeName = async () => { const name = await ask('Your name', { yes: 'Change', input: { value: playerName(s, s.you), maxLength: 20 } }); if (name?.trim()) { localStorage.setItem('name', name); live.send({ t: 'rename', name }); } };
+  const changeName = async () => { const name = await ask('Your name', { yes: 'Change', input: { value: playerName(s, s.you), maxLength: 20 } }); if (name?.trim()) { if (!TEST) localStorage.setItem('name', name); live.send({ t: 'rename', name }); } };
   const top = region('header.bar', (d) => [logo(true), h('span.bar-title', {}, d.title), volumeControl(), h('button.button.dark', { title: 'Change your name', onclick: changeName }, d.name)]);
 
   const lobby = region('main.lobby.waiting-room', (d) => [

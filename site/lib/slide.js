@@ -4,12 +4,13 @@ import { makeFree } from './free.js';
 
 const YOUTUBE = 'https://www.youtube-nocookie.com';
 const LONGEST_LOAD = 4500;
-let volume = Number(localStorage.getItem('volume') ?? 0.8);
+const quiet = new URLSearchParams(location.search).has('test'); // the player in a practice game, next to the host who has the sound
+let volume = quiet ? 0 : Number(localStorage.getItem('volume') ?? 0.8);
 const showing = new Set();
 export const getVolume = () => volume;
 export function setVolume(value) {
   volume = value;
-  localStorage.setItem('volume', value);
+  if (!quiet) localStorage.setItem('volume', value);
   for (const slide of showing) slide.volume();
 }
 

@@ -849,7 +849,7 @@ export function view(game, { host = false, you = null, online = () => true } = {
   const hands = game.hands ?? {};
   const waiting = clue?.stage === 'wager';
   return {
-    code: game.code, title: game.board.title, phase: game.phase, settings: game.settings, host, you, turn: game.turn, scores: game.scores,
+    code: game.code, trial: game.trial, title: game.board.title, phase: game.phase, settings: game.settings, host, you, turn: game.turn, scores: game.scores,
     players: game.players.map((p) => ({ id: p.id, name: p.name, color: p.color, team: p.team, online: online(p),
       badges: (hands[p.id] ?? []).map((x) => cardOf(game, x.card)).filter((x) => x?.kind === 'class').map((x) => x.name), ...(host && { hand: hands[p.id] ?? [] }) })),
     teams: game.settings.teams ? game.teams : [],
