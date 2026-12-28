@@ -207,7 +207,7 @@ export async function play(app, code) {
   const scores = makeScores();
   const results = makeResults();
   const stage = h('div.stage');
-  const side = h('aside.side.player-side', {}, options.el, buzzer, final.el, reply.el, sorter.el, sent.el, hand.el, sheets.el, scores.el);
+  const side = h('aside.side.player-side', {}, buzzer, options.el, final.el, reply.el, sorter.el, sent.el, hand.el, sheets.el, scores.el);
   const table = h('main.table', {}, stage, side);
   let laid;
   const news = makeNews();
