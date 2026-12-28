@@ -54,7 +54,7 @@ export async function home(app) {
   }
   function card(b) {
     const { written: filled, questions: all } = b;
-    const parts = [b.boards > 1 && `${b.boards} boards`, b.final && 'a final question'].filter(Boolean).join(' and ');
+    const parts = [b.boards > 1 && `${b.boards} boards`, b.final && 'a final'].filter(Boolean).join(' and ');
     const mini = h('div.mini', { 'aria-hidden': 'true' }, Array.from({ length: b.rows }, (_, r) => b.filled.map((column, c) => h('i', { class: column[r] ? `hue-${c}` : 'none' }))));
     mini.style.setProperty('--columns', b.filled.length);
     return h('article.card', {},

@@ -6,7 +6,7 @@ import { extname, join, normalize, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { cleanBoard, emptyBoard, isPlayable } from '../shared/board.js';
+import { cleanBoard, emptyBoard, isPlayable, stepsToPlay } from '../shared/board.js';
 import * as google from './google.js';
 import { fetchPublic } from './link.js';
 import { problem } from './problem.js';
@@ -108,7 +108,7 @@ export function createApp({ config, store, media, rooms }) {
         boards: store.boards(user.id).map(({ id, title, changed, board }) => {
           const [{ categories }] = board.rounds;
           const all = board.rounds.flatMap((r) => r.categories.flatMap((c) => c.clues));
-          return { id, title, changed, categories: categories.map((c) => c.name), rows: categories[0].clues.length, filled: categories.map((c) => c.clues.map(isPlayable)), boards: board.rounds.length, written: all.filter(isPlayable).length, questions: all.length, final: Boolean(board.final && isPlayable(board.final)) };
+          return { id, title, changed, categories: categories.map((c) => c.name), rows: categories[0].clues.length, filled: categories.map((c) => c.clues.map(isPlayable)), boards: board.rounds.length, written: all.filter(isPlayable).length, questions: all.length, final: stepsToPlay(board.final).length > 0 };
         }),
       });
     }

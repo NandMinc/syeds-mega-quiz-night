@@ -5,7 +5,7 @@ import { it } from 'node:test';
 import { fetchPublic, isPublic } from '../server/link.js';
 
 registerHooks({ resolve: (name, context, next) => next(name.startsWith('/shared/') ? new URL(`..${name}`, import.meta.url).href : name, context) });
-const { itemsFrom, sortDeck, wantsOrder, wantsPicture } = await import('../site/lib/deck.js');
+const { itemsFrom, optionsFrom, sortDeck, wantsChoice, wantsOrder, wantsPicture, wantsSpot } = await import('../site/lib/deck.js');
 
 const slide = (title, { links = [], words = [], tables = [], shapes = [], media = false } = {}) => ({ title, words: [title, ...words].filter(Boolean), links, tables, shapes, media });
 const number = (list) => list.map((s, i) => ({ ...s, n: i + 1 }));
@@ -70,4 +70,35 @@ it('finds the things to sort, and their order, on the slides', () => {
 it('knows a question that asks to sort things', () => {
   for (const x of ['Sort these people by days watched', 'You Will have to rank them in order.', 'Put the films in the right order']) assert.equal(wantsOrder(x), true, x);
   for (const x of ['What rank was that monster?', 'Fate/Grand Order', 'In what order did they appear?', 'What sort of animal is this?']) assert.equal(wantsOrder(x), false, x);
+});
+it('the slide a deck opens with is the title page, and rules stay rules', () => {
+  const board = (at) => slide('', { links: [at, at, at, at, at], shapes: [0, 1, 2, 3, 4].map((n) => ({ x: 0, y: n * 100, w: 90, h: 80, text: String(n + 1), to: at })) });
+  const start = (...titles) => { const { cover, intro } = sortDeck(number([...titles.map((t) => slide(t)), board(titles.length + 1), slide('Q')])); return { cover, intro }; };
+  assert.deepEqual(start('Quiz party', 'Rules', 'More'), { cover: [0], intro: [1, 2] });
+  assert.deepEqual(start('How to play', 'More'), { cover: [], intro: [0, 1] });
+  assert.deepEqual(start('Quiz party'), { cover: [0], intro: [] });
+});
+it('finds options to pick from: pictures, or the lines of a list', () => {
+  const lines = (...t) => ({ type: 'box', x: 0, y: 0, w: 900, h: 300, paras: t.map((x) => ({ runs: [{ t: x }] })) });
+  const image = (file, x) => ({ type: 'image', x, y: 100, w: 180, h: 150, media: { kind: 'image', file } });
+  const free = (...objs) => ({ layout: 'free', objs });
+  const list = free(lines('Which show?'), lines('a) One', 'b) Two', '', 'c) Three'));
+  assert.deepEqual(optionsFrom([list], [], 15), { known: false, items: ['One', 'Two', 'Three'].map((name) => ({ name, file: null })) });
+  assert.deepEqual(optionsFrom([list], [free(lines('Two'))], 15).items[1], { name: 'Two', file: null, right: true });
+  const long = optionsFrom([free(lines('10. One', '2. Two', '3. Three', 'x'.repeat(500)))], [], 15).items;
+  assert.deepEqual([long[0].name, long[3].name.length], ['One', 120]); // one that goes on and on is cut short
+  assert.equal(optionsFrom([list], [list], 15).known, false); // the whole list again says nothing
+  const marked = structuredClone(list);
+  marked.objs[1].paras[3].runs[0].color = '#ffff00';
+  assert.deepEqual(optionsFrom([list], [marked], 15).items.map((x) => x.right), [undefined, undefined, true]); // coloured on the answer
+  const pictures = free(lines('Which of these?'), image('a', 0), image('b', 300), image('c', 600));
+  const found = optionsFrom([pictures], [free(image('c', 0))], 15);
+  assert.deepEqual([found.known, found.items.map((x) => x.right)], [true, [undefined, undefined, true]]);
+  assert.deepEqual(optionsFrom([free(lines('Just a question'))], [], 15).items, []);
+});
+it('knows a question to pick one from, or to find something in', () => {
+  for (const x of ['Which of these is wrong?', 'which one of them did I like']) assert.equal(wantsChoice(x), true, x);
+  for (const x of ['Which film is this?', 'Of these, name two']) assert.equal(wantsChoice(x), false, x);
+  for (const x of ['Who is hiding and where?', 'Find the cat', 'Where’s Waldo?']) assert.equal(wantsSpot(x), true, x);
+  for (const x of ['What show is this?', 'What rank was that monster?']) assert.equal(wantsSpot(x), false, x);
 });

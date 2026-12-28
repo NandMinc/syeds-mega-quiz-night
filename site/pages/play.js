@@ -2,7 +2,7 @@
 import { isUsable, needsClue, needsTarget } from '/shared/cards.js';
 import { api, ask, h, logo, pickOne, region, toast } from '../lib/dom.js';
 import { alarm, connect } from '../lib/live.js';
-import { boardData, connection, makeBoard, makeClue, makeNews, makeResults, makeScores, makeSent, makeSheets, nameOf, playerName, scoreData, sentRows, sheetRows, volumeControl } from '../lib/stage.js';
+import { boardData, connection, makeBoard, makeClue, makeNews, makeOptions, makeResults, makeScores, makeSent, makeSheets, myId, myTurn, nameOf, optionData, playerName, scoreData, sentRows, sheetRows, volumeControl } from '../lib/stage.js';
 import { makeOrder } from '../lib/order.js';
 import { ACCEPT, sendPicture } from '../lib/upload.js';
 
@@ -86,8 +86,8 @@ export async function play(app, code) {
   const sendAnswer = (text) => { if (s.clue?.stage === 'writing') live.send({ t: 'write', text }); }; // time may have run out while typing
   const final = region('section.final', (d) => {
     if (d.stage === 'wager') {
-      const input = h('input', { type: 'number', min: 0, max: d.most, step: 1, required: true, inputMode: 'numeric', 'aria-label': 'Your wager', value: d.wager ?? '' });
-      return h('form.panel', { onsubmit(event) { event.preventDefault(); live.send({ t: 'wager', n: Number(input.value) }); } }, h('h2', {}, 'Your wager'), h('p', {}, `From 0 to ${d.most}. The others can’t see it.`), input, h('button.button.primary.big', {}, d.wager === null ? 'Wager' : 'Change wager'), d.wager !== null && h('p', {}, `You wagered ${d.wager}.`));
+      const input = h('input', { type: 'number', min: d.least, max: d.most, step: 1, required: true, inputMode: 'numeric', 'aria-label': 'Your wager', value: d.wager ?? '' });
+      return h('form.panel', { onsubmit(event) { event.preventDefault(); live.send({ t: 'wager', n: Number(input.value) }); } }, h('h2', {}, 'Your wager'), h('p', {}, `From ${d.least} to ${d.most}. The others can’t see it.`), input, h('button.button.primary.big', {}, d.wager === null ? 'Wager' : 'Change wager'), d.wager !== null && h('p', {}, `You wagered ${d.wager}.`));
     }
     const text = h('textarea', { rows: 4, maxLength: 300, value: d.locked ? d.answer : drafts.get(d.seq) ?? d.answer, disabled: d.locked, 'aria-label': 'Your answer', placeholder: d.locked ? 'No answer' : 'Write your answer', oninput() { drafts.set(d.seq, this.value); clearTimeout(sending); sending = setTimeout(() => sendAnswer(this.value), 250); }, onchange() { clearTimeout(sending); sendAnswer(this.value); } });
     return h('div.panel', {}, h('h2', {}, 'Your answer'), text, h('p', {}, d.locked ? 'Answers are in.' : 'It’s sent as you type. The others can’t see it.'));
@@ -176,11 +176,12 @@ export async function play(app, code) {
     const me = s.players.find((p) => p.id === s.you);
     const mine = s.settings.teams ? me.team : me.id;
     const now = live.now();
-    if (x.kind) return look('off', 'Buzzer', 'Nothing to buzz for yet');
+    if (!x.asks) return look('off', 'Buzzer', 'Nothing to buzz for yet');
+    if (x.talk && x.stage !== 'answer') return look('off', 'Listen', 'This one goes without buzzers');
     if (x.blocked?.includes(mine)) return look('off', 'Blocked', 'You can’t buzz on this one');
     if (x.stage === 'loading') return look('off', 'Get ready', 'The question is coming');
-    if (x.stage === 'answer') return look('off', x.result?.right && x.result.contestant === mine ? 'Nice!' : 'Answer', x.result?.right ? `${nameOf(s, x.result.contestant)} got it` : 'Nobody got it');
-    if (x.stage === 'buzzed') return x.buzz.player === s.you ? look('won', 'Your turn!', 'Say your answer') : look('off', playerName(s, x.buzz.player), x.buzz.contestant === mine ? 'Your teammate is answering' : 'is answering');
+    if (x.stage === 'answer') return look('off', x.talk ? 'Answer' : x.result?.right && x.result.contestant === mine ? 'Nice!' : 'Answer', x.result?.right ? `${nameOf(s, x.result.contestant)} got it` : x.talk ? '' : 'Nobody got it');
+    if (x.stage === 'buzzed') return x.buzz.player === s.you ? look('won', 'Your turn!', x.after === 'spot' ? (x.spots?.some((y) => y.player === s.you && y.right === undefined) ? 'Click again to move it' : 'Click the spot on the slide') : 'Say your answer') : look('off', playerName(s, x.buzz.player), x.buzz.contestant === mine ? 'Your teammate is answering' : 'is answering');
     if (x.out.includes(mine)) return look('off', 'Locked', s.settings.teams ? 'Your team has had a go' : 'You’ve had your go');
     if (now < early) { wake(early, buzzerState); return look('early', 'Too soon!', 'Wait a moment'); }
     if (x.stage === 'open') {
@@ -198,11 +199,15 @@ export async function play(app, code) {
   addEventListener('keyup', (event) => { if (event.key === ' ' && event.target === buzzer) event.preventDefault(); });
 
   const board = makeBoard();
-  const clue = makeClue(live);
+  // The finger that just buzzed is still over the place where the options come up
+  let [canPick, pickTimer] = [false, null];
+  const pick = (n) => { if (canPick) live.send({ t: 'option', n }); };
+  const options = makeOptions(pick);
+  const clue = makeClue(live, { onpick: pick, canPick: () => canPick, onspot: (x, y) => live.send({ t: 'spot', x, y }) });
   const scores = makeScores();
   const results = makeResults();
   const stage = h('div.stage');
-  const side = h('aside.side.player-side', {}, buzzer, final.el, reply.el, sorter.el, sent.el, hand.el, sheets.el, scores.el);
+  const side = h('aside.side.player-side', {}, options.el, buzzer, final.el, reply.el, sorter.el, sent.el, hand.el, sheets.el, scores.el);
   const table = h('main.table', {}, stage, side);
   let laid;
   const news = makeNews();
@@ -218,12 +223,17 @@ export async function play(app, code) {
       else board.set(boardData(s));
       const now = s.phase === 'over' ? results.el : s.phase === 'clue' ? clue.el : board.el;
       if (stage.firstChild !== now) stage.replaceChildren(now);
+      const picking = myTurn(s, 'choice');
+      if (!picking) { clearTimeout(pickTimer); [canPick, pickTimer] = [false, null]; } else pickTimer ??= setTimeout(() => { canPick = true; render(); }, 450);
       clue.update(s);
       const x = s.clue;
-      const inFinal = x?.kind === 'final' && s.final;
-      const mine = inFinal && s.final.sheets[s.settings.teams ? s.players.find((p) => p.id === s.you).team : s.you];
+      const inFinal = x?.kind === 'final' && !x.asks && x.type !== 'slides' && s.final;
+      options.set(optionData(s, picking ? 'Your turn! Pick one' : '', canPick));
+      options.el.hidden = !x?.options;
+      side.classList.toggle('picking', picking);
+      const mine = inFinal && s.final.sheets[myId(s)];
       final.el.hidden = !mine || x.stage === 'loading';
-      if (mine) final.set(x.stage === 'wager' ? { stage: 'wager', most: s.final.most, wager: mine.wager } : { seq: x.seq, locked: x.stage !== 'writing', ...(x.stage === 'writing' ? { answer: s.settings.teams ? undefined : '' } : { answer: mine.answer }) });
+      if (mine) final.set(x.stage === 'wager' ? { stage: 'wager', least: s.final.least, most: s.final.most, wager: mine.wager } : { seq: x.seq, locked: x.stage !== 'writing', ...(x.stage === 'writing' ? { answer: s.settings.teams ? undefined : '' } : { answer: mine.answer }) });
       const sends = Boolean(x?.reply) && !inFinal;
       const sorts = x?.reply === 'order';
       reply.el.hidden = !sends || sorts || x.stage === 'loading';
@@ -232,9 +242,9 @@ export async function play(app, code) {
         note: x.stage !== 'writing' ? (mine.order ? 'Answers are in.' : 'Time’s up. You didn’t send an order.') : !x.items ? 'The list comes up with the question.' : mine.order ? 'It’s sent each time you move something. The others can’t see it.' : 'Drag them, first to last.' }); }
       sent.el.hidden = !sends;
       if (sends && x.stage !== 'loading') { showReply(x); sent.set(sentRows(s, true)); }
-      buzzer.hidden = Boolean(inFinal) || sends;
+      buzzer.hidden = Boolean(inFinal) || sends || picking;
       hand.el.hidden = Boolean(inFinal);
-      hand.set({ hand: s.hand, cards: s.cards, choices: choices(), clueUp: Boolean(x) && !x.kind && x.stage !== 'answer' });
+      hand.set({ hand: s.hand, cards: s.cards, choices: choices(), clueUp: Boolean(x?.asks) && x.stage !== 'answer' });
       sheets.set(sheetRows(s, false));
       side.hidden = s.phase === 'over';
       table.classList.toggle('wide', side.hidden);

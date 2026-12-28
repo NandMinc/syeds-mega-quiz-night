@@ -2,12 +2,14 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import * as g from '../server/game.js';
-import { cleanBoard, emptyBoard, emptyFinal, emptyRound } from '../shared/board.js';
+import { cleanBoard, emptyBoard, emptyRound } from '../shared/board.js';
 import { atStep, parasOf, stepsOf } from '../shared/free.js';
 
 const words = (text) => ({ layout: 'text', text, media: null });
 const obj = (id, more) => ({ id, type: 'box', step: 0, x: 0, y: 0, w: 100, h: 100, paras: parasOf(''), ...more });
 const free = (...objs) => ({ layout: 'free', text: '', media: null, bg: '#000000', bgMedia: null, objs, notes: '' });
+/** A final question as boards had it before it was made of steps. */
+const oldFinal = (more) => ({ name: '', cap: 1000, question: words(''), answer: words(''), ...more });
 const card = (id, more = {}) => ({ id, name: id, text: '', kind: 'item', deal: 'all', uses: 1, does: [], ...more });
 function setup({ players = 3, settings = {}, change = () => {}, start = true } = {}) {
   const board = emptyBoard('Test');
@@ -97,17 +99,17 @@ it('a game has several boards, and each remembers what was played', () => {
 it('points can be given by hand, and someone can be let in without a buzz', () => {
   const { game, people: [a, b] } = setup();
   open(game);
-  g.give(game, b.id, 0.5);
-  g.give(game, a.id, -1);
+  g.give(game, b.id, { share: 0.5 });
+  g.give(game, a.id, { share: -1 });
   assert.deepEqual([game.scores[a.id], game.scores[b.id]], [-200, 100]);
-  assert.throws(() => g.give(game, a.id, 7));
+  assert.throws(() => g.give(game, a.id, { share: 7 }));
   g.callOn(game, b.id, 2000);
   assert.deepEqual([game.clue.stage, game.clue.buzz.player], ['buzzed', b.id]);
   g.judge(game, true, 3000);
   assert.equal(game.scores[b.id], 300);
 });
 it('wagers and written answers stay secret until they are marked', () => {
-  const { game, people: [a, b, c] } = setup({ change: (x) => { x.final = { ...emptyFinal(), cap: 500, question: words('Last question'), answer: words('Last answer') }; } });
+  const { game, people: [a, b, c] } = setup({ change: (x) => { x.final = oldFinal({ cap: 500, question: words('Last question'), answer: words('Last answer') }); } });
   game.scores[a.id] = 900;
   g.startFinal(game);
   assert.doesNotMatch(seen(game, a), /Last question/);
@@ -120,7 +122,7 @@ it('wagers and written answers stay secret until they are marked', () => {
   assert.match(seen(game, a), /777/);
   assert.doesNotMatch(seen(game, b), /777/);
   assert.throws(() => g.write(game, a, 'early'));
-  g.finalQuestion(game);
+  g.onward(game);
   g.show(game, 1000);
   assert.equal(game.clue.stage, 'writing');
   assert.doesNotMatch(seen(game, a), /Last answer/);
@@ -230,7 +232,7 @@ it('a board keeps only what belongs in it', () => {
   const bad = (change) => { const b = emptyBoard(); change(b); assert.throws(() => cleanBoard(b), (e) => e.expected === true); };
   bad((b) => { b.rounds = []; });
   bad((b) => { b.rounds = Array.from({ length: 5 }, () => emptyRound()); });
-  bad((b) => { b.final = { ...emptyFinal(), cap: 1.5 }; });
+  bad((b) => { b.final = oldFinal({ cap: 1.5 }); });
   bad((b) => { b.cards = [card('a'), card('a')]; });
   bad((b) => { b.cards = [card('a', { does: [{ type: 'constructor' }] })]; });
   bad((b) => { b.cards = [card('a', { does: [{ type: 'win', n: 1e9 }] })]; });
@@ -354,11 +356,11 @@ it('things to sort come shuffled, without a hint of the right order', () => {
   assert.ok(g.view(game, { you: a.id }).clue.right);
 });
 it('in the final, the closest order wins the wager and the furthest loses it', () => {
-  const { game, people } = setup({ players: 7, change: (x) => { x.final = { ...emptyFinal(), question: words('Rank them'), more: { question: [words('These')], answer: [] }, reply: 'order', items: things('1', '2', '3', '4', '5') }; } });
+  const { game, people } = setup({ players: 7, change: (x) => { x.final = oldFinal({ question: words('Rank them'), more: { question: [words('These')], answer: [] }, reply: 'order', items: things('1', '2', '3', '4', '5') }); } });
   for (const p of people) game.scores[p.id] = 1000;
   g.startFinal(game);
   for (const p of people) g.wager(game, p, 100);
-  g.finalQuestion(game);
+  g.onward(game);
   g.show(game, 1000);
   assert.equal(g.view(game, { you: people[0].id }).clue.items, null); // the list waits for the last slide
   g.next(game, 2000);
@@ -409,7 +411,7 @@ it('without a right order, the host picks who gets which place', () => {
   assert.equal(g.view(game, { you: a.id }).clue.right, undefined);
 });
 it('places also go for text answers, and for wagers in the final', () => {
-  const { game, people } = setup({ players: 6, change: (x) => { x.rounds[0].categories[0].clues[0].reply = 'text'; x.final = { ...emptyFinal(), question: words('Rank'), reply: 'order', judged: true, items: things('A', 'B', 'C') }; } });
+  const { game, people } = setup({ players: 6, change: (x) => { x.rounds[0].categories[0].clues[0].reply = 'text'; x.final = oldFinal({ question: words('Rank'), reply: 'order', judged: true, items: things('A', 'B', 'C') }); } });
   g.pick(game, 0, 0);
   g.show(game, 1000);
   g.openBuzzers(game, 1000);
@@ -420,7 +422,7 @@ it('places also go for text answers, and for wagers in the final', () => {
   for (const p of people) game.scores[p.id] = 1000;
   g.startFinal(game);
   for (const p of people) g.wager(game, p, 100);
-  g.finalQuestion(game);
+  g.onward(game);
   g.show(game, 1000);
   for (const p of people.slice(0, 5)) g.write(game, p, [0, 1, 2]);
   assert.throws(() => g.markPlaces(game, [people[0].id])); // still writing
@@ -428,5 +430,5 @@ it('places also go for text answers, and for wagers in the final', () => {
   assert.throws(() => g.markPlaces(game, [people[5].id])); // sent nothing
   g.markPlaces(game, people.slice(0, 5).map((p) => p.id).reverse());
   assert.deepEqual(people.map((p) => game.scores[p.id]), [900, 950, 1000, 1050, 1100, 900]);
-  assert.equal(cleanBoard(game.board).final.judged, true);
+  assert.equal(cleanBoard(game.board).final.steps[1].judged, true);
 });

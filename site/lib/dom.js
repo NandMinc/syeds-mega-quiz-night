@@ -85,7 +85,7 @@ export function pickOne(title, options, text = '') {
     let picked = null;
     const dialog = h('dialog.ask', { onclose() { dialog.remove(); resolve(picked); } }, h('div.pick', {}, h('h2', {}, title), text && h('p', {}, text),
       options.map(({ value, name, about }) => h('button.button', { onclick() { picked = value; dialog.close(); } }, h('span', {}, name, about && h('small', {}, about)))),
-      h('div.row.end', {}, h('button.button.quiet', { onclick: () => dialog.close() }, 'Cancel'))));
+      h('div.row.end', {}, h('button.button', { onclick: () => dialog.close() }, 'Cancel'))));
     document.body.append(dialog);
     dialog.showModal();
   });

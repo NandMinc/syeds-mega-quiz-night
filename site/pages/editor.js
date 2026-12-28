@@ -1,6 +1,7 @@
 // The board editor. It saves by itself a moment after each change.
-import { emptyCategory, emptyClue, emptyFinal, emptyRound, emptySlide, fitMedia, isEmptySlide, isPlayable, itemsOf, LAYOUTS, LIMITS, mediaOf, readYouTube, REPLIES, roundName, slidesOf, slideWords } from '/shared/board.js';
-import { itemsFrom } from '../lib/deck.js';
+import { emptyCategory, emptyClue, emptyFinal, emptyRound, emptySlide, emptyStep, FINAL_REPLIES, fitMedia, isEmptySlide, isPlayable, itemsOf, LAYOUTS, LIMITS, mediaOf, readFinal, readYouTube, REPLIES, roundName, setSlides, slidesOf, slideWords, WAGERS } from '/shared/board.js';
+import { MOST } from '/shared/free.js';
+import { itemsFrom, optionsFrom } from '../lib/deck.js';
 import { sortable } from '../lib/order.js';
 import { api, ask, h, logo, pickOne, themeSwitch, toast, tryTo } from '../lib/dom.js';
 import { makeSlide } from '../lib/slide.js';
@@ -9,8 +10,9 @@ import { drawKit } from './kit.js';
 
 export async function editor(app, id) {
   let { board, version } = await api(`/api/boards/${id}`).catch((error) => { if (error.status === 401) location.href = '/'; throw error; });
+  if (board.final) board.final = readFinal(board.final);
   let round = board.rounds[0];
-  let part = 0; // what's open: a board's number, 'intro', 'final' or 'kit'
+  let part = 0; // what's open: a board's number, 'cover', 'intro', 'final' or 'kit'
 
   // Saving
 
@@ -70,14 +72,15 @@ export async function editor(app, id) {
   const rows = () => round.categories[0].clues.length;
   const isEmpty = (clue, side) => slidesOf(clue, side).every(isEmptySlide);
   const summary = (clue) => slidesOf(clue, 'question').map(slideWords).find(Boolean) ?? '';
-  /** The game in order: rules, boards, the final question. Gimmicks run through all of it. */
+  /** The game in order: title page, rules, boards, the final question. Gimmicks run through all of it. */
   function drawFlow() {
     const step = (to, name, note, off = false) => h('button', { 'aria-current': part === to ? 'true' : null, class: off ? 'off' : '', onclick() { part = to; if (typeof to === 'number') round = board.rounds[to]; draw(); } }, h('strong', {}, name), h('small', {}, note));
     flow.replaceChildren(
+      step('cover', 'Title page', board.cover ? (board.cover.length > 1 ? `${board.cover.length} slides` : 'One slide') : 'None', !board.cover),
       step('intro', 'Rules', board.intro ? `${board.intro.length} ${board.intro.length === 1 ? 'slide' : 'slides'}` : 'None', !board.intro),
       ...board.rounds.map((r, n) => { const values = r.categories.flatMap((c) => c.clues.map((x) => x.value)); return step(n, roundName(board, n), `${Math.min(...values)} to ${Math.max(...values)}`); }),
       board.rounds.length < LIMITS.rounds && h('button.add', { onclick: addBoard }, h('strong', {}, '+'), h('small', {}, 'Add a board')),
-      step('final', board.final?.name || 'Final question', board.final ? 'With wagers' : 'None', !board.final),
+      step('final', board.final?.name || 'Final question', board.final ? `${board.final.steps.length} ${board.final.steps.length === 1 ? 'step' : 'steps'}` : 'None', !board.final),
       step('kit', 'Gimmicks', board.cards ? String(board.cards.length) : 'None', !board.cards));
   }
   /** Only the words: a new row of buttons would swap out the one being clicked when a name's field is left. */
@@ -103,21 +106,84 @@ export async function editor(app, id) {
   function moveBoard(by) { board.rounds.splice(part + by, 0, ...board.rounds.splice(part, 1)); part += by; update(); }
   let minis = [];
   const mini = (slide) => { const made = makeSlide(slide, { controls: true }); minis.push(made); return h('div.slide-frame', {}, made.el); };
-  const editSlides = tryTo(async () => {
+  /** The advanced editor for a row of slides without an answer. `put(slides)` gets them after each change, or null once they're all empty. */
+  const editSlides = tryTo(async (slides, put, title) => {
     const { openAdvanced } = await import('./advanced.js');
-    const [first = emptySlide(), ...rest] = board.intro ?? [];
+    const [first = emptySlide(), ...rest] = slides ?? [];
     const pages = { question: first, answer: emptySlide(), more: { question: rest, answer: [] } };
-    await openAdvanced({ clue: pages, side: 'question', only: 'Slides', hue: 1, title: 'Before the game', saved: savedToo, changed() { const all = slidesOf(pages, 'question'); if (all.every(isEmptySlide)) delete board.intro; else board.intro = all; changed(); } });
+    await openAdvanced({ clue: pages, side: 'question', only: 'Slides', hue: 1, title, saved: savedToo, changed() { const all = slidesOf(pages, 'question'); put(all.every(isEmptySlide) ? null : all); changed(); } });
     draw();
   });
+  /** The title page or the rules: slides before the game. */
+  function before(key, { title, about, none, why, other, move }) {
+    const edit = () => editSlides(board[key], (slides) => { if (slides) board[key] = slides; else delete board[key]; }, title);
+    if (!board[key]) return [h('div.empty', {}, h('h3', {}, none), h('p', {}, why), h('button.button.primary', { onclick: edit }, 'Make one'))];
+    /** The title page is the first of these slides, and the rules the rest, so moving one goes by its end. */
+    function give() {
+      const slide = key === 'intro' ? board[key].shift() : board[key].pop();
+      board[other] = key === 'intro' ? [...(board[other] ?? []), slide] : [slide, ...(board[other] ?? [])];
+      if (!board[key].length) delete board[key];
+      part = other;
+      update();
+    }
+    return [h('div.section-head', {}, h('p', {}, about), h('div.row', {}, h('button.button.primary', { onclick: edit }, 'Change the slides'),
+      (board[other]?.length ?? 0) < MOST.slides && h('button.button', { onclick: give }, move),
+      h('button.button', { async onclick() { if (await ask(`Remove ${key === 'intro' ? 'the rules' : 'the title page'}?`, { yes: 'Remove', danger: true })) { delete board[key]; update(); } } }, 'Remove'))), h('div.minis', {}, board[key].map(mini))];
+  }
+
+  // The final: steps from first to last
+
+  const STEPS = { slides: 'Slides', wager: 'Wager', question: 'Question' };
+  const number = (from, key, most, least = 0) => h('input', { type: 'number', min: least, max: most, step: 1, value: from[key], onchange() { from[key] = Math.min(most, Math.max(least, Math.round(Number(this.value) || 0))); this.value = from[key]; changed(); } });
+  const choice = (from, key, options, then = update) => h('select', { onchange() { from[key] = this.value; then(); } }, Object.entries(options).map(([value, name]) => h('option', { value, selected: value === from[key] }, name)));
+  const field = (label, input, about) => h('label.field', {}, h('span', {}, label), input, about && h('small', {}, about));
+  function paysField(step) {
+    return field('What each place gets, in percent', h('input', { type: 'text', value: step.pays.join(', '), onchange() {
+      const list = (this.value.replace(/[−–]/g, '-').match(/-?\d+/g) ?? []).map(Number).map((x) => Math.min(LIMITS.percent, Math.max(-LIMITS.percent, x))).slice(0, LIMITS.pays);
+      if (list.length) step.pays = list;
+      this.value = step.pays.join(', ');
+      changed();
+    } }), 'From first place on. The last number goes for everyone after that too. A minus takes points away.');
+  }
+  function stepFields(step, n) {
+    if (step.type === 'wager') return h('div.kit-how', {}, field('Everyone may wager up to', choice(step, 'limit', WAGERS)), step.limit !== 'have' && field('The set amount', number(step, 'cap', LIMITS.cap)), field('At least', number(step, 'least', LIMITS.cap)));
+    if (step.type === 'slides') {
+      const edit = () => editSlides(slidesOf(step, 'question'), (slides) => setSlides(step, 'question', slides ?? [emptySlide()]), 'Slides in the final');
+      return isEmpty(step, 'question') ? h('button.mini-side', { onclick: edit }, h('div.slide-frame', {}, h('p.preview-empty', {}, 'Make the slides')))
+        : h('button.mini-side', { 'aria-label': 'Change these slides', onclick: edit }, mini(step.question), slidesOf(step, 'question').length > 1 && h('small', {}, `${slidesOf(step, 'question').length} slides`));
+    }
+    const hasWager = board.final.steps.slice(0, n).some((x) => x.type === 'wager');
+    return [h('div.kit-how', {}, field('Name (optional)', h('input', { type: 'text', value: step.name, maxLength: LIMITS.category, placeholder: board.final.name || 'Final question', oninput() { step.name = this.value; changed(); } })),
+      field('Played for', choice(step, 'worth', { wager: 'Everyone’s wager', points: 'Points' })), step.worth === 'points' && field('Points', number(step, 'value', LIMITS.value))),
+    step.worth === 'wager' && !hasWager && h('p.warn', {}, 'There’s no wager before this question, so it’s played for nothing. Add one, or play for points.'),
+    h('p.hint', {}, `Players answer with: ${FINAL_REPLIES[step.reply ?? '']}`),
+    h('div.minis', {}, [['question', 'Question'], ['answer', 'Answer']].map(([side, name]) => h('button.mini-side', { onclick: () => openClue('final', side, n) }, h('strong', {}, name), isEmpty(step, side) ? h('div.slide-frame', {}, h('p.preview-empty', {}, `Write the ${side}`)) : mini(step[side])))),
+    ['write', 'order', 'text', 'image'].includes(step.reply) && paysField(step)];
+  }
+  function finalPart() {
+    if (!board.final) {
+      const top = Math.max(...board.rounds.flatMap((r) => r.categories.flatMap((c) => c.clues.map((x) => x.value))));
+      return [h('div.empty', {}, h('h3', {}, 'No final'), h('p', {}, 'End the game your way. It starts with a secret wager and one question, and you can change, add and reorder everything.'), h('button.button.primary', { onclick() { board.final = emptyFinal(top); update(); } }, 'Make one'))];
+    }
+    const { steps } = board.final;
+    const shift = (n, by) => { steps.splice(n + by, 0, ...steps.splice(n, 1)); update(); };
+    async function add() {
+      const type = await pickOne('Add to the final', [{ value: 'question', name: 'A question', about: 'Answered in any way you like, for points or for a wager' }, { value: 'wager', name: 'A wager', about: 'Everyone secretly bets on what comes after it' }, { value: 'slides', name: 'Slides', about: 'Something to show or explain' }], 'It goes at the end. You can move it.');
+      if (!type) return;
+      steps.push(emptyStep(type, steps.find((x) => x.cap)?.cap ?? 1000));
+      update();
+      section.querySelector('.step-card:last-child')?.scrollIntoView({ block: 'nearest' });
+    }
+    return [h('div.section-head', {}, h('p', {}, 'Played from top to bottom, after the boards. The host clicks from one step to the next.'), h('div.row', {}, h('button.button.primary', { disabled: steps.length >= LIMITS.steps, onclick: add }, 'Add a step'), h('button.button', { async onclick() { if (await ask('Remove the final?', { yes: 'Remove', danger: true })) { delete board.final; update(); } } }, 'Remove'))),
+      h('div.kit-how', {}, field('Name', h('input', { type: 'text', value: board.final.name, maxLength: LIMITS.category, placeholder: 'Final question', oninput() { board.final.name = this.value; rename(this.value || 'Final question'); changed(); } }))),
+      h('div.steps-list', {}, steps.map((step, n) => h(`article.kit-card.step-card.${step.type}`, {}, h('div.section-head', {}, h('h3', {}, `${n + 1}. ${STEPS[step.type]}`), h('div.nudge', {},
+        h('button', { disabled: n === 0, 'aria-label': `Move step ${n + 1} up`, onclick: () => shift(n, -1) }, '↑'), h('button', { disabled: n === steps.length - 1, 'aria-label': `Move step ${n + 1} down`, onclick: () => shift(n, 1) }, '↓'),
+        h('button', { 'aria-label': `Remove step ${n + 1}`, async onclick() { if ((step.type === 'wager' || isEmpty(step, 'question')) || await ask(`Remove step ${n + 1}?`, { yes: 'Remove', danger: true })) { steps.splice(n, 1); update(); } } }, '×'))), stepFields(step, n))))];
+  }
   const PARTS = {
-    intro: () => (board.intro ? [h('div.section-head', {}, h('p', {}, 'Shown when the game starts. The host can bring them back at any time.'), h('div.row', {}, h('button.button.primary', { onclick: editSlides }, 'Change the slides'), h('button.button', { async onclick() { if (await ask('Remove the rules slides?', { yes: 'Remove', danger: true })) { delete board.intro; update(); } } }, 'Remove'))), h('div.minis', {}, board.intro.map(mini))]
-      : [h('div.empty', {}, h('h3', {}, 'No rules slides'), h('p', {}, 'Explain the rules, the gimmicks or the scoring before the first question.'), h('button.button.primary', { onclick: editSlides }, 'Make some'))]),
-    final: () => (board.final ? [h('div.section-head', {}, h('p', {}, 'Everyone makes a secret wager, then writes an answer. You mark each one: right, half, nothing, lose half or wrong.'), h('button.button', { async onclick() { if (await ask('Remove the final question?', { yes: 'Remove', danger: true })) { delete board.final; update(); } } }, 'Remove')),
-      h('div.kit-how', {}, h('label.field', {}, h('span', {}, 'Name'), h('input', { type: 'text', value: board.final.name, maxLength: LIMITS.category, placeholder: 'Final question', oninput() { board.final.name = this.value; rename(this.value || 'Final question'); changed(); } })),
-        h('label.field', {}, h('span', {}, 'Everyone may wager up to'), h('input', { type: 'number', min: 0, max: LIMITS.cap, step: 100, value: board.final.cap, onchange() { board.final.cap = Math.min(LIMITS.cap, Math.max(0, Math.round(Number(this.value) || 0))); this.value = board.final.cap; changed(); } }), h('small', {}, 'Or everything they have, if that’s more.'))),
-      h('div.minis', {}, [['question', 'Question'], ['answer', 'Answer']].map(([side, name]) => h('button.mini-side', { onclick: () => openClue('final', side) }, h('strong', {}, name), isEmpty(board.final, side) ? h('div.slide-frame', {}, h('p.preview-empty', {}, `Write the ${side}`)) : mini(board.final[side]))))]
-      : [h('div.empty', {}, h('h3', {}, 'No final question'), h('p', {}, 'One last question for everyone at once, with secret wagers.'), h('button.button.primary', { onclick() { board.final = { ...emptyFinal(), cap: Math.max(...board.rounds.flatMap((r) => r.categories.flatMap((c) => c.clues.map((x) => x.value)))) }; update(); } }, 'Add one'))]),
+    cover: () => before('cover', { title: 'Title page', about: 'The first thing everyone sees when the game starts.', none: 'No title page', why: 'Open the game with its name, a picture or some music.', other: 'intro', move: 'Move to the rules' }),
+    intro: () => before('intro', { title: 'Rules', about: 'Shown before the first question. The host can bring them back at any time.', none: 'No rules slides', why: 'Explain the rules, the gimmicks or the scoring before the first question.', other: 'cover', move: 'Use the first one as title page' }),
+    final: finalPart,
   };
   function draw() {
     drawFlow();
@@ -178,8 +244,8 @@ export async function editor(app, id) {
 
   // One clue
 
-  /** A square, or `openClue('final', side)`. */
-  function openClue(c, r) {
+  /** A square, or `openClue('final', side, step)`. */
+  function openClue(c, r, n = 0) {
     const isFinal = c === 'final';
     let [side, preview, uploading] = [isFinal ? r : 'question', null, null];
     const kept = {}; // media taken off a slide by changing its layout, in case they change back
@@ -199,8 +265,8 @@ export async function editor(app, id) {
 
     function build() {
       uploading?.abort();
-      const category = isFinal ? { name: board.final.name || 'Final question' } : round.categories[c];
-      const clue = isFinal ? board.final : category.clues[r];
+      const category = isFinal ? { name: board.final.steps[n].name || board.final.name || 'Final question' } : round.categories[c];
+      const clue = isFinal ? board.final.steps[n] : category.clues[r];
       const hue = isFinal ? 1 : c;
       const slide = clue[side];
       const slideKey = `${c} ${r} ${side}`;
@@ -277,23 +343,31 @@ export async function editor(app, id) {
         build();
       }
 
-      /** How players answer, and the things to sort if that's how. */
+      /** How players answer, and the things to sort or pick from if that's how. */
       function answerWith() {
-        const kinds = isFinal ? [['', 'Write an answer'], ['order', REPLIES.order]] : Object.entries(REPLIES);
+        const kinds = Object.entries(isFinal ? FINAL_REPLIES : REPLIES);
+        const picks = clue.reply === 'choice';
         const fill = (always) => {
-          const found = itemsFrom(slidesOf(clue, 'question'), slidesOf(clue, 'answer'), LIMITS.items);
-          if (found.items.length) { clue.items = found.items.map((x) => ({ ...x, name: x.name.slice(0, LIMITS.item) })); if (found.known) delete clue.judged; else clue.judged = true; toast(found.known ? 'Filled in from your slides, in the answer’s order. Check it.' : 'Filled in from your slides. Their right order isn’t clear, so you pick who did best in the game.'); } else if (always) toast('There are fewer than three pictures on these slides.', true);
+          const found = (picks ? optionsFrom : itemsFrom)(slidesOf(clue, 'question'), slidesOf(clue, 'answer'), LIMITS.items);
+          if (!found.items.length) { if (always) toast(picks ? 'There are no pictures or lists of options on these slides.' : 'There are fewer than three pictures on these slides.', true); return; }
+          clue.items = found.items.map((x) => ({ ...x, name: x.name.slice(0, picks ? LIMITS.option : LIMITS.item) }));
+          delete clue.judged;
+          if (picks) return void toast(found.known ? 'Filled in from your slides, with the right one ticked. Check it.' : 'Filled in from your slides. Tick the right one.');
+          if (!found.known) clue.judged = true;
+          toast(found.known ? 'Filled in from your slides, in the answer’s order. Check it.' : 'Filled in from your slides. Their right order isn’t clear, so you pick who did best in the game.');
         };
+        const about = { order: 'Players get these shuffled and drag them into order.', choice: 'Whoever buzzes first clicks one, here or on its picture on the slide.', spot: 'Whoever buzzes first clicks somewhere on the slide. Everyone sees where, and you say if it’s right.',
+          talk: 'You run it: nobody buzzes, and you give points by hand.', write: 'It comes in as they type, in secret, until you say stop. Then you mark each one.', text: 'Answers come in with their times, and only the host sees them until they’re marked.', image: 'Answers come in with their times, and only the host sees them until they’re marked.' }[clue.reply];
         const choose = h('select', { onchange() {
           if (this.value) clue.reply = this.value; else delete clue.reply;
-          if (clue.reply === 'order' && !clue.items?.length) { clue.items = [1, 2, 3].map(() => ({ name: '', file: null })); fill(false); }
+          if (['order', 'choice'].includes(clue.reply) && !clue.items?.length) clue.items = [1, 2, 3].map(() => ({ name: '', file: null }));
           changed();
           build();
+          if (['order', 'choice'].includes(clue.reply) && !itemsOf(clue).length) dialog.querySelector('.fill-in')?.dispatchEvent(new CustomEvent('fill'));
         } }, kinds.map(([value, name]) => h('option', { value, selected: value === (clue.reply ?? '') }, name)));
-        const about = clue.reply === 'order' ? 'Players get these shuffled and drag them into order.' : clue.reply ? 'Answers come in with their times, and only the host sees them until they’re marked. The host gives each full points, half or none.' : '';
-        return h('div.field', {}, h('label.field', {}, h('span', {}, 'Players answer with'), choose, about && h('small', {}, about)), clue.reply === 'order' && itemList(fill));
+        return h('div.field', {}, h('label.field', {}, h('span', {}, 'Players answer with'), choose, about && h('small', {}, about)), (clue.reply === 'order' || picks) && itemList(fill, picks));
       }
-      function itemList(fill) {
+      function itemList(fill, picks) {
         clue.items ??= [];
         /** Draws it again where it was scrolled to. `row` and `label` say which button to go back to. */
         const again = (row, label) => {
@@ -304,18 +378,22 @@ export async function editor(app, id) {
           const buttons = [...dialog.querySelectorAll(`.edit-order li:nth-child(${(row ?? -1) + 1}) .nudge button`)];
           (buttons.find((x) => x.textContent === label && !x.disabled) ?? buttons.find((x) => !x.disabled))?.focus({ preventScroll: true });
         };
+        const what = picks ? 'option' : 'thing';
         const list = h('ol.order.edit-order', {}, clue.items.map((item, i) => {
-          const name = item.name || `thing ${i + 1}`;
+          const name = item.name || `${what} ${i + 1}`;
           const picker = h('input', { type: 'file', accept: ACCEPT.image, hidden: true, onchange: tryTo(async (event) => { const [file] = event.target.files; if (!file) return; const media = await send(file); if (media?.kind !== 'image') throw new Error('That isn’t a picture.'); item.file = media.file; changed(); if (stillHere()) build(); }) });
           return h('li', { 'data-at': i }, h('button.grip', { type: 'button', tabIndex: -1, 'aria-label': `Drag ${name}` }, '⠿'),
             item.file ? h('button.item-picture', { type: 'button', title: 'Take the picture off', 'aria-label': `Take the picture off ${name}`, onclick() { item.file = null; again(); } }, h('img', { src: `/media/${item.file}`, alt: '', draggable: false })) : h('button.item-picture', { type: 'button', title: 'Add a picture', 'aria-label': `Add a picture to ${name}`, onclick: () => picker.click() }, '+'), picker,
-            h('input', { type: 'text', value: item.name, maxLength: LIMITS.item, placeholder: item.file ? 'Name (optional)' : 'Name', 'aria-label': `Name of thing ${i + 1}`, oninput() { item.name = this.value; changed(); } }),
+            h('input', { type: 'text', value: item.name, maxLength: picks ? LIMITS.option : LIMITS.item, placeholder: item.file ? 'Name (optional)' : 'Name', 'aria-label': `Name of ${what} ${i + 1}`, oninput() { item.name = this.value; changed(); } }),
+            picks && h('label.tick', { title: 'The right answer' }, h('input', { type: 'checkbox', checked: item.right === true, 'aria-label': `${name} is right`, onchange() { if (this.checked) item.right = true; else delete item.right; again(); } }), 'Right'),
             h('div.nudge', {}, h('button', { type: 'button', disabled: i === 0, 'aria-label': `Move ${name} up`, onclick() { clue.items.splice(i - 1, 0, ...clue.items.splice(i, 1)); again(i - 1, '↑'); } }, '↑'), h('button', { type: 'button', disabled: i === clue.items.length - 1, 'aria-label': `Move ${name} down`, onclick() { clue.items.splice(i + 1, 0, ...clue.items.splice(i, 1)); again(i + 1, '↓'); } }, '↓'), h('button', { type: 'button', 'aria-label': `Remove ${name}`, onclick() { clue.items.splice(i, 1); again(); } }, '×')));
         }));
         sortable(list, () => { const next = [...list.children].map((x) => clue.items[Number(x.dataset.at)]); if (next.some((x, i) => x !== clue.items[i])) { clue.items = next; again(); } });
-        return h('div.field', {}, h('label.tick', {}, h('input', { type: 'checkbox', checked: clue.judged === true, onchange() { if (this.checked) clue.judged = true; else delete clue.judged; again(); } }), 'No right order: the host picks who did best'), h('span', {}, clue.judged ? 'Things to put in order' : 'In the right order, first to last'), list, h('div.row', {},
-          h('button.button', { type: 'button', disabled: clue.items.length >= LIMITS.items, onclick() { clue.items.push({ name: '', file: null }); again(); [...dialog.querySelectorAll('.edit-order input[type=text]')].at(-1)?.focus(); } }, 'Add'),
-          h('button.button', { type: 'button', async onclick() { if (itemsOf(clue).length && !await ask('Fill in from the slides?', { text: 'This replaces the list.', yes: 'Fill in' })) return; fill(true); again(); } }, 'Fill in from the slides')));
+        const fillIn = h('button.button.fill-in', { type: 'button', onfill() { fill(false); again(); }, async onclick() { if (itemsOf(clue).length && !await ask('Fill in from the slides?', { text: 'This replaces the list.', yes: 'Fill in' })) return; fill(true); again(); } }, 'Fill in from the slides');
+        return h('div.field', {}, !picks && h('label.tick', {}, h('input', { type: 'checkbox', checked: clue.judged === true, onchange() { if (this.checked) clue.judged = true; else delete clue.judged; again(); } }), 'No right order: the host picks who did best'),
+          h('span', {}, picks ? 'Options, with the right one ticked' : clue.judged ? 'Things to put in order' : 'In the right order, first to last'), list,
+          picks && itemsOf(clue).length > 1 && !itemsOf(clue).some((x) => x.right) && h('p.warn', {}, 'None is ticked, so the host says whether a pick is right.'), h('div.row', {},
+            h('button.button', { type: 'button', disabled: clue.items.length >= LIMITS.items, onclick() { clue.items.push({ name: '', file: null }); again(); [...dialog.querySelectorAll('.edit-order input[type=text]')].at(-1)?.focus(); } }, 'Add'), fillIn));
       }
 
       const text = !free && h('textarea', { value: slide.text, maxLength: LIMITS.text, rows: slide.layout === 'text' ? 6 : 3, placeholder: side === 'question' ? 'What is the question?' : 'What is the answer?', oninput() { slide.text = this.value; changed(); clearTimeout(previewTimer); if (preview && !isEmptySlide(slide) && !stage.querySelector('.preview-empty')) preview.update(slide); else showPreview(slide); } });

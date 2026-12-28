@@ -10,6 +10,10 @@ const middle = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length 
 export const wantsPicture = (words) => /\b(screen ?shots?|paste (it|them|your|a)|(send|bring|post|upload|show)( me| us| in)? (a|an|your|the) (\w+ )?(pic(ture)?|photo|image|selfie|drawing)s?)\b/i.test(words);
 /** Whether a question asks to sort things. */
 export const wantsOrder = (words) => /\b((sort|rank|order|arrange) (these|them|the|my|all|your)\b|(put|place|get) .{0,40}\bin (the )?(right |correct )?order)\b/i.test(words);
+/** Whether a question asks to pick one, like “which of these”. */
+export const wantsChoice = (words) => /\bwhich (one )?of (these|the|them)\b|\b(pick|choose) (one|the right)\b/i.test(words);
+/** Whether a question asks where something is. */
+export const wantsSpot = (words) => /\b(hiding|hidden|find|where['’]?s|where (is|are)|and where|spot the|point (to|at)|click (on )?the)\b/i.test(words);
 export const tidy = (text) => text.replace(/\s+/g, ' ').trim();
 
 /** The board on a slide: { columns: [{ name, cells: [{ text, to } | null] }], last: a slide that stands apart, or -1 } */
@@ -37,7 +41,7 @@ export function boardOn(slide) {
   return { columns, last };
 }
 
-/** What every slide is for: { rounds, intro, final, left } with slides' numbers in the list. */
+/** What every slide is for: { rounds, cover, intro, final, left } with slides' numbers in the list. */
 export function sortDeck(slides) {
   /** Nothing on it but a note to oneself, like "extra slide" or "score". */
   const isFiller = (s) => { const texts = s.words.filter((x) => x !== s.title).map(tidy); return !s.media && (texts.length ? texts : [s.title]).every((x) => FILLER.test(x)); };
@@ -80,7 +84,9 @@ export function sortDeck(slides) {
     list.forEach((i) => used.add(i));
   }
   intro.forEach((i) => used.add(i));
-  return { rounds, intro, final, guessed: first < 0, left: slides.flatMap((s, i) => (s && !used.has(i) ? [i] : [])) };
+  // The slide a deck opens with is its title page, unless that's already the rules
+  const cover = intro.length && !/\b(rules?|how (to|it|this)|instructions?|scoring)\b/i.test(slides[intro[0]].title || slides[intro[0]].words[0] || '') ? intro.splice(0, 1) : [];
+  return { rounds, cover, intro, final, guessed: first < 0, left: slides.flatMap((s, i) => (s && !used.has(i) ? [i] : [])) };
 }
 
 const textOf = (o) => tidy(o.paras.map((p) => p.runs.map((r) => r.t).join('')).join(' '));
@@ -96,7 +102,7 @@ function inRows(images) {
 }
 /** The words right above or below a picture, if they're no wider than a caption. */
 function captions(slide, images) {
-  const free = slide.objs.filter((o) => o.type === 'box' && textOf(o) && textOf(o).length <= 60 && o.w < 500);
+  const free = slide.objs.filter((o) => o.type === 'box' && textOf(o) && textOf(o).length <= 60 && o.w < 600);
   const near = images.flatMap((image) => free.map((box) => {
     const aside = Math.abs(image.x + image.w / 2 - box.x - box.w / 2);
     const gap = Math.min(Math.abs(image.y - box.y - box.h), Math.abs(box.y - image.y - image.h));
@@ -126,4 +132,31 @@ export function itemsFrom(question, answer, most) {
     return { items: sorted.map((o) => items.find((x) => x.file === o.media.file)), known: true };
   }
   return { items, known: false };
+}
+
+/**
+ * What there is to pick from on a question's slides: its pictures, or else the lines of a list. The right one is known if the
+ * answer's slides have only that one left of them, or if it's the one line there that looks different.
+ * { items: [{ name, file, right? }], known }
+ */
+export function optionsFrom(question, answer, most) {
+  const wordsOf = (p) => tidy(p.runs.map((r) => r.t).join(''));
+  const bare = (t) => t.replace(/^\(?([a-h]|\d{1,2})[.)]\s+/i, '');
+  const short = (t) => (t.length > LIMITS.option ? `${t.slice(0, LIMITS.option - 1).trimEnd()}…` : t);
+  const boxes = (slide) => (slide.layout === 'free' ? slide.objs.filter((o) => o.type === 'box') : []);
+  const lists = (slide) => (slide.layout === 'free' ? boxes(slide).map((o) => o.paras.map(wordsOf).filter(Boolean)) : [slide.text.split('\n').map(tidy).filter(Boolean).slice(1)]);
+  // One line may go on and on: that's cut short
+  const list = question.flatMap(lists).filter((x) => x.length >= 3 && x.length <= most && x.filter((t) => t.length <= LIMITS.option).length >= Math.max(3, x.length - 1)).sort((a, b) => b.length - a.length)[0] ?? [];
+  const pictures = itemsFrom(question, [], most).items;
+  const items = pictures.length ? pictures : list.map((t) => ({ name: short(bare(t)), file: null }));
+
+  const files = new Set(answer.flatMap((s) => (s.layout === 'free' ? s.objs.map((o) => o.media?.file) : [s.media?.file])).filter(Boolean));
+  const same = (t) => short(bare(tidy(t))).toLowerCase();
+  const lines = answer.flatMap((s) => (s.layout === 'free' ? boxes(s).flatMap((o) => o.paras.filter(wordsOf).map((p) => { const r = p.runs.find((x) => x.t.trim()); return { t: same(wordsOf(p)), look: [r.color ?? o.color, r.b ?? o.bold, r.u ?? o.underline].join() }; })) : s.text.split('\n').map((t) => ({ t: same(t), look: '' }))));
+  const there = items.map((x) => (x.file ? null : lines.find((l) => l.t === x.name.toLowerCase())));
+  const looks = there.map((x) => x?.look);
+  const apart = there.length > 2 && there.every(Boolean) && new Set(looks).size === 2 ? looks.findIndex((x) => looks.indexOf(x) === looks.lastIndexOf(x)) : -1;
+  const right = apart >= 0 ? [items[apart]] : items.filter((x, i) => (x.file ? files.has(x.file) : there[i]));
+  const known = right.length === 1;
+  return { items: items.map((x) => (known && x === right[0] ? { ...x, right: true } : x)), known };
 }

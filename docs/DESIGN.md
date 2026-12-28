@@ -28,16 +28,30 @@ Friends make Jeopardy-style boards and play them together from different places,
 - All sound and video on an advanced slide shares one clock. Something that comes in at a later click starts at `media.from[step]` on it.
 
 ## A game from start to end
-- `board.intro` (rules slides), then `board.rounds` in order, then `board.final`. Only the first board is needed. Points are what they
-  say: a second board starts out with double points in the editor, and nothing is multiplied in the game.
-- Rules slides and the final question use the same machinery as a question: `game.clue` with `kind` `'intro'` or `'final'`.
-- The final goes `wager`, `loading`, `writing`, `locked`, `answer`. `game.final` has wagers, answers and marks. `view()` shows each
-  only to its owner (or team) and the host until it's marked. Marking again replaces the earlier mark.
+- `board.cover` (title page), `board.intro` (rules), then `board.rounds` in order, then `board.final`. Only the first board is needed.
+  Points are what they say: a second board starts out with double points in the editor, and nothing is multiplied in the game.
+- Everything that's up is `game.clue`: `kind` is `'cover'`, `'intro'` or `'final'`, and there's none for a question of the board.
+  `clue.asks` says it's played like a question (buzzers or sending in), on the board or in the final. Check that, not `kind`.
+- The final is a list of steps (slides, wager, question) that the host goes through with `onward`. `game.final.part` is the step it's at,
+  also when the host goes back to the board halfway. `stepsToPlay` leaves out empty steps, so `part` counts in that list.
+- A question in the final is worth points (`clue.value`) or everyone's own wager (`clue.value` is null): `stake()` knows. `pays` is what
+  each place gets, in percent. A wager lasts until the next wager step, and is lost when wrong even if wrong answers cost nothing.
+- With `reply` `'write'` or `'order'` a final question goes `loading`, `writing`, `locked`, `answer`: answers come in as they're made.
+  `view()` shows each, and each wager, only to its owner (or team) and the host until it's marked. Marking again replaces the earlier mark.
+- Finals used to be one wager and one question. `readFinal` reads those, and `upgrade` does it for games that were running.
 
 ## Clicks on a slide
 - A thing has `step` (comes in), `until` (goes) and, for clips, `play` (starts). A line of text can have its own `step`.
   `stepsOf` and `atStep` in `shared/free.js` work out what's seen when.
 - Players get lines still to come as filler of the same length, so the layout doesn't jump and nothing is given away.
+
+## Clicking after a buzz
+- `clue.reply` `'choice'` and `'spot'` still use the buzzers, so in the game they're `clue.after`, not `clue.reply`.
+- Choice: one of `clue.items`. With one ticked `right`, the pick is judged at once. Without, the host does it. Players get the options
+  once everything on the slides is in or the buzzers open, and hear which is right with the answer. A picture that's also on the slide can be clicked there.
+- Spot: `clue.spots`, from 0 to 1 across the slide, so it's the same place on every screen. The host judges.
+- `undo` takes the last right or wrong back while nobody has buzzed since. After that the host judges that pick.
+- Options stay asleep for a moment after the buzz: the finger that buzzed is still over them.
 
 ## Sending in an answer
 - `clue.reply` (`'text'` or `'image'`) makes a question one where everyone sends something in instead of buzzing. The host can also
@@ -95,3 +109,7 @@ Friends make Jeopardy-style boards and play them together from different places,
 - YouTube shows a video's title for a moment. Upload the file if that's a spoiler.
 - Someone who knows their way around browser tools can see a clue's picture or video a moment early, while it loads. That includes the pictures on the question's later slides.
 - One browser is one player.
+
+## Sizes
+- `style.css` has one set for every page: `--round-s`, `--round`, `--round-l`, `--lift` (how thick a key is), `--tiny`, `--small`, and colours
+  with their edges. Use those. Slides and the board are sized by their own width instead.

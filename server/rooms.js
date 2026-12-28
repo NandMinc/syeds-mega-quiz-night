@@ -121,15 +121,16 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
     start: (room) => { rules.start(room.game); load(room); },
     intro: (room) => { rules.intro(room.game); load(room); },
     round: (room, m) => rules.setRound(room.game, m.n),
-    final: (room) => rules.startFinal(room.game),
-    finalQuestion: (room) => { rules.finalQuestion(room.game); load(room); },
+    final: (room) => { rules.startFinal(room.game); load(room); },
+    onward: (room) => { rules.onward(room.game); load(room); },
+    undo: (room) => rules.undo(room.game, soon()),
     lockFinal: (room, m) => rules.lockFinal(room.game, m.locked === true),
     reply: (room, m) => rules.setReply(room.game, m.kind),
     markSent: (room, m) => rules.markSent(room.game, m.n, m.share),
     markPlaces: (room, m) => rules.markPlaces(room.game, m.ids),
     markByCloseness: (room) => rules.markByCloseness(room.game),
     mark: (room, m) => rules.mark(room.game, m.id, m.share),
-    give: (room, m) => rules.give(room.game, m.id, m.share),
+    give: (room, m) => rules.give(room.game, m.id, { share: m.share, points: m.points }),
     call: (room, m) => rules.callOn(room.game, m.player, now()),
     giveCard: (room, m) => rules.giveCard(room.game, m.player, m.card, m.add === true),
     flip: (room) => rules.flip(room.game),
@@ -203,6 +204,8 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
     else if (m.t === 'wager') rules.wager(room.game, player, m.n);
     else if (m.t === 'write') rules.write(room.game, player, m.order ?? m.text);
     else if (m.t === 'send') sendIn(room, player, m);
+    else if (m.t === 'option') rules.pickOption(room.game, player, m.n, soon());
+    else if (m.t === 'spot') rules.pointAt(room.game, player, m.x, m.y);
     else if (m.t === 'choose') rules.chooseCard(room.game, player, m.card);
     else if (m.t === 'card') rules.useCard(room.game, player, m.card, m.target ?? null);
     else if (m.t === 'team' && room.game.phase === 'lobby') rules.setTeam(room.game, player, m.team);
@@ -228,7 +231,7 @@ export function makeRooms({ store = null, now = steady, timing = TIMING } = {}) 
   }
 
   for (const game of store?.games() ?? []) {
-    const room = open(game);
+    const room = open(rules.upgrade(game));
     if (game.clue?.stage === 'loading') room.loadTimer = setTimeout(() => showNow(room), timing.loading);
   }
 

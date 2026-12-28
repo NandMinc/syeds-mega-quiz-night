@@ -1,6 +1,6 @@
 // The rules of a game, as plain functions on one plain object: no sockets, no timers, no clock (rooms.js has those).
 // Whoever answers and scores is a "contestant": a team when teams are on, or else a player.
-import { compareOrder, emptySlide, isEmptySlide, isPlayable, itemsOf, mediaOf, REPLIES, roundName, slidesOf, slideWords } from '../shared/board.js';
+import { AFTER_BUZZ, compareOrder, emptySlide, isEmptySlide, isPlayable, itemsOf, mediaOf, readFinal, REPLIES, roundName, slidesOf, slideWords, stepsToPlay } from '../shared/board.js';
 import { EFFECTS, isUsable, needsClue, needsTarget } from '../shared/cards.js';
 import { atStep, startOf, stepsOf } from '../shared/free.js';
 import { problem } from './problem.js';
@@ -23,13 +23,25 @@ export function newGame({ code, host, board }) {
   };
 }
 
+/** A game saved by an older version. One that was in its final question goes back to the board: that part has changed too much. */
+export function upgrade(game) {
+  if (game.board.final && !game.board.final.steps) {
+    game.board.final = readFinal(game.board.final);
+    if (Object.keys(game.final?.marks ?? {}).length) game.final = { wagers: {}, answers: {}, marks: {}, part: game.board.final.steps.length };
+    else game.final = null;
+    if (game.clue?.kind === 'final') Object.assign(game, { phase: 'board', clue: null });
+  }
+  if (game.clue && !game.clue.kind) game.clue.asks = true;
+  return game;
+}
+
 const grid = (game) => game.board.rounds[game.round].categories;
 const key = (c, r) => `${c}-${r}`;
 export const playerById = (game, id) => game.players.find((p) => p.id === id);
 export const contestantOf = (game, player) => (game.settings.teams ? player.team : player.id);
 const contestants = (game) => (game.settings.teams ? game.teams : game.players);
 /** May this player buzz, going by who they are and who has had a go? */
-export const canBuzz = (game, player) => Boolean(game.clue) && !game.clue.kind && !game.clue.reply && contestantOf(game, player) !== null && !isOut(game, contestantOf(game, player));
+export const canBuzz = (game, player) => Boolean(game.clue?.asks) && !game.clue.reply && !game.clue.talk && contestantOf(game, player) !== null && !isOut(game, contestantOf(game, player));
 const isOut = ({ clue }, id) => clue.out.includes(id) || Boolean(clue.blocked?.includes(id));
 /** Tells everyone. Pages show it when `n` changes. */
 const say = (game, text, kind = '') => { game.news = { n: (game.news?.n ?? 0) + 1, text, kind }; };
@@ -117,16 +129,21 @@ export function start(game) {
   if (game.phase !== 'lobby') throw problem('The game has already started.', 409);
   game.phase = 'board';
   for (const player of game.players) deal(game, player);
-  if (game.board.intro) intro(game);
+  if (game.board.cover) put(game, { kind: 'cover' });
+  else if (game.board.intro) intro(game);
 }
 const onBoard = (game) => { if (game.phase !== 'board') throw problem('Go back to the board first.', 409); };
+/**
+ * What's up: the title page ('cover'), the rules ('intro'), a part of the final ('final'), or a question of the board (no `kind`).
+ * `asks`: a question played like the board's, also in the final. `after`: what whoever buzzes does, 'choice' or 'spot'.
+ */
 function put(game, more) {
   game.phase = 'clue';
   game.clue = { seq: ++game.seq, value: null, stage: 'loading', side: 'question', n: 0, step: 0, showAt: null, openAt: null, out: [], buzz: null, order: [], result: null, media: null, ...more };
 }
 /** The rules, or whatever the board's maker wants to say first. The host can bring them back later. */
 export function intro(game) {
-  onBoard(game);
+  if (game.clue?.kind !== 'cover') onBoard(game);
   if (!game.board.intro) throw problem('This board has no rules slides.', 409);
   put(game, { kind: 'intro' });
 }
@@ -138,7 +155,7 @@ export function setRound(game, n) {
   Object.assign(game, { usedIn, used: usedIn[n] ?? [], round: n });
   say(game, roundName(game.board, n));
 }
-export function finish(game) { Object.assign(game, { phase: 'over', clue: null }); }
+export function finish(game) { leaveFinal(game); Object.assign(game, { phase: 'over', clue: null }); }
 export function resume(game) {
   if (game.phase !== 'over') throw problem("The game isn't over.", 409);
   game.phase = 'board';
@@ -151,9 +168,20 @@ export function pick(game, c, r) {
   if (!clue) throw problem("That clue doesn't exist.");
   if (game.used.includes(key(c, r))) throw problem('That one has been played.', 409);
   if (!isPlayable(clue)) throw problem('That clue has no question.', 409);
-  const reply = clue.reply === 'order' && itemsOf(clue).length < 2 ? '' : clue.reply;
-  put(game, { c, r, value: clue.value, ...(reply && { reply, sent: [] }) });
-  if (reply === 'order') mix(game);
+  put(game, { c, r, value: clue.value });
+  ask(game, clue.reply);
+}
+const LISTS = ['order', 'choice'];
+/** How the question that's up is answered. */
+function ask(game, kind) {
+  const { clue } = game;
+  if (LISTS.includes(kind) && itemsOf(source(game)).length < 2) kind = '';
+  for (const x of ['sentFrom', 'mixed', 'reply', 'sent', 'after', 'talk']) delete clue[x];
+  clue.asks = true;
+  if (AFTER_BUZZ.includes(kind)) clue.after = kind;
+  else if (kind === 'talk') clue.talk = true;
+  else if (kind) Object.assign(clue, { reply: kind, sent: [] });
+  if (kind === 'order') mix(game);
 }
 const current = (game, ...stages) => {
   if (!game.clue) throw problem('No clue is open.', 409);
@@ -161,13 +189,14 @@ const current = (game, ...stages) => {
   return game.clue;
 };
 function source({ board, clue, round }) {
-  if (clue.kind === 'intro') return { question: board.intro[0], answer: emptySlide(), more: { question: board.intro.slice(1), answer: [] } };
-  return clue.kind === 'final' ? board.final : board.rounds[round].categories[clue.c].clues[clue.r];
+  if (['cover', 'intro'].includes(clue.kind)) { const [question, ...rest] = board[clue.kind]; return { question, answer: emptySlide(), more: { question: rest, answer: [] } }; }
+  return clue.kind === 'final' ? stepsToPlay(board.final)[clue.part] : board.rounds[round].categories[clue.c].clues[clue.r];
 }
 const slides = (game, side = game.clue.side) => slidesOf(source(game), side);
 /** The slide that's up. Games saved before a side could have several slides have no `n` or `step`. */
 export const slideOf = (game) => slides(game)[game.clue.n ?? 0];
-export const questionMedia = (game) => slides(game, 'question').flatMap(mediaOf);
+export const questionMedia = (game) => [...slides(game, 'question').flatMap(mediaOf), ...(game.clue.after === 'choice' ? optionsOf(game).filter((x) => x.file).map(({ file }) => ({ kind: 'image', file })) : [])];
+const optionsOf = (game) => itemsOf(source(game));
 const plays = (media) => ['audio', 'video', 'youtube'].includes(media?.kind);
 /** What starts by itself. On an advanced slide everything shares one clock, and `from` says where on it each step came in. */
 function playFrom(slide, at) {
@@ -221,14 +250,16 @@ export function back(game, at) {
 
 export function show(game, at) {
   const clue = current(game, 'loading');
-  Object.assign(clue, { stage: { intro: 'info', final: 'writing' }[clue.kind] ?? 'question', showAt: at, media: playFrom(slideOf(game), at) });
-  if (game.settings.autoOpen && !clue.kind) openBuzzers(game, at);
+  Object.assign(clue, { stage: clue.asks ? 'question' : clue.type === 'question' ? 'writing' : 'info', showAt: at, media: playFrom(slideOf(game), at) });
+  if (game.settings.autoOpen && clue.asks && !clue.talk) openBuzzers(game, at);
 }
 /** Opens the buzzers, or the sending in of answers on a question that takes those. */
 export function openBuzzers(game, at) {
   const clue = current(game, 'question');
+  if (clue.talk) throw problem('This question goes without buzzers.', 409);
   Object.assign(clue, { stage: clue.reply ? 'sending' : 'open', openAt: at, order: [] });
   if (clue.reply) clue.sentFrom ??= at;
+  if (clue.after) clue.openedOnce = true;
 }
 export function closeBuzzers(game) { Object.assign(current(game, 'open', 'sending'), { stage: 'question', openAt: null }); }
 
@@ -237,12 +268,9 @@ export function closeBuzzers(game) { Object.assign(current(game, 'open', 'sendin
 /** The host changes how this question is answered, as long as nobody has. */
 export function setReply(game, kind) {
   const clue = current(game, 'question');
-  if (clue.kind || !Object.hasOwn(REPLIES, kind) || clue.sent?.length || clue.out.length) throw problem("That can't be changed any more.", 409);
-  if (kind === 'order' && itemsOf(source(game)).length < 2) throw problem('This question has nothing to put in order.', 409);
-  delete clue.sentFrom;
-  delete clue.mixed;
-  if (kind) Object.assign(clue, { reply: kind, sent: [] }); else { delete clue.reply; delete clue.sent; }
-  if (kind === 'order') mix(game);
+  if (!clue.asks || !Object.hasOwn(REPLIES, kind) || clue.sent?.length || clue.out.length) throw problem("That can't be changed any more.", 409);
+  if (LISTS.includes(kind) && itemsOf(source(game)).length < 2) throw problem(`This question has nothing to ${kind === 'order' ? 'put in order' : 'pick from'}.`, 409);
+  ask(game, kind);
 }
 /** Whether this player can send something in now. Once theirs has won points, that's it. */
 export function canSend(game, player) {
@@ -263,13 +291,18 @@ export function sendIn(game, player, { text, files, order }, at) {
   clue.sentCount = (clue.sentCount ?? 0) + 1;
   clue.sent.push({ n: clue.sentCount, contestant, player: player.id, text: said, files, ...(sorted && { order: sorted }), ms: Math.max(0, Math.round(at - clue.sentFrom)) });
 }
+/** What the question that's up is worth to someone: its points, or in the final maybe their own wager. */
+const stake = (game, id) => game.clue.value ?? game.final?.wagers[id] ?? 0;
+/** The shares of that the host can give: the usual ones, and what the final's maker thought of. */
+const shares = (game) => [...new Set([1, 0.5, 0, -0.5, -1, ...(game.clue.kind === 'final' ? paid(game) : [])])];
+const paid = (game) => (source(game).pays ?? []).map((x) => x / 100);
 /** `share` of the points: 1, 0.5 (second place, or half right), 0, -0.5 or -1. Marking again corrects it. */
 export function markSent(game, n, share) {
   const clue = current(game, 'sending', 'question', 'answer');
   const entry = clue.sent?.find((x) => x.n === n);
-  if (!entry || ![1, 0.5, 0, -0.5, -1].includes(share)) throw problem("That can't be marked.", 409);
+  if (!entry || !shares(game).includes(share)) throw problem("That can't be marked.", 409);
   for (const id of [entry.contestant, ...(entry.along ?? [])]) if (entry.points && contestants(game).some((x) => x.id === id)) addScore(game, id, -entry.points);
-  Object.assign(entry, { share, points: Math.round(clue.value * share * (share ? factor(game, entry.player, share > 0 ? 'win' : 'lose') : 1)) || 0, along: broughtAlong(game, entry.contestant) });
+  Object.assign(entry, { share, points: Math.round(stake(game, entry.contestant) * share * (share ? factor(game, entry.player, share > 0 ? 'win' : 'lose') : 1)) || 0, along: broughtAlong(game, entry.contestant) });
   for (const id of [entry.contestant, ...entry.along]) if (contestants(game).some((x) => x.id === id)) addScore(game, id, entry.points);
   const best = clue.sent.find((x) => x.share === 1);
   if (best) game.turn = best.contestant;
@@ -282,15 +315,42 @@ export function award(game, presses, at) {
   const [first] = presses;
   Object.assign(clue, { stage: 'buzzed', buzz: { player: first.player, contestant: contestantOf(game, playerById(game, first.player)) } });
   clue.order = presses.map((p) => ({ player: p.player, ms: Math.max(0, Math.round(p.at - clue.openAt)) }));
+  delete clue.last;
+  delete clue.byHand;
   setMedia(game, 'pause', at);
 }
 /** The host lets someone answer, or makes them, without the buzzers. */
 export function callOn(game, id, at) {
   const clue = current(game, 'question', 'open');
   const player = playerById(game, id);
-  if (clue.kind || clue.reply || !player || contestantOf(game, player) === null) throw problem("They can't answer now.", 409);
+  if (!clue.asks || clue.reply || clue.talk || !player || contestantOf(game, player) === null) throw problem("They can't answer now.", 409);
   Object.assign(clue, { stage: 'buzzed', buzz: { player: id, contestant: contestantOf(game, player) }, order: [] });
+  delete clue.last;
+  delete clue.byHand;
   setMedia(game, 'pause', at);
+}
+
+// After a buzz: picking an option or a spot. clue.pick is the option that's picked now, clue.tried the wrong ones before it, and
+// clue.spots is [{ player, contestant, x, y, n, right? }], x and y from 0 to 1 on the slide and `n` the slide.
+
+const answering = (game, player, after) => {
+  const { clue } = game;
+  if (clue?.stage !== 'buzzed' || clue.after !== after || clue.buzz.player !== player.id) throw problem('It isn’t your turn to answer.', 409);
+  return clue;
+};
+/** Right or wrong at once, if the board knows. After an undo it's up to the host. */
+export function pickOption(game, player, n, at) {
+  const clue = answering(game, player, 'choice');
+  const options = optionsOf(game);
+  if (!Number.isInteger(n) || !options[n] || clue.tried?.includes(n)) throw problem('Pick one of the options.');
+  clue.pick = n;
+  if (!clue.byHand && options.some((x) => x.right)) judge(game, options[n].right === true, at);
+}
+/** They can move it until the host has judged. */
+export function pointAt(game, player, x, y) {
+  const clue = answering(game, player, 'spot');
+  if (clue.side !== 'question' || ![x, y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1)) throw problem('Click somewhere on the slide.');
+  clue.spots = [...(clue.spots ?? []).filter((s) => s.player !== player.id || s.right !== undefined), { player: player.id, contestant: clue.buzz.contestant, x, y, n: clue.n ?? 0 }];
 }
 
 const addScore = (game, id, points) => { game.scores[id] = (game.scores[id] ?? 0) + points; };
@@ -308,20 +368,41 @@ const broughtAlong = (game, contestant) => [...new Set((game.clue.boosts ?? []).
 export function judge(game, right, at) {
   const clue = current(game, 'buzzed');
   const { contestant, player } = clue.buzz;
-  const points = right ? Math.round(clue.value * factor(game, player, 'win')) : game.settings.penalty ? 0 - Math.round(clue.value * factor(game, player, 'lose')) : 0;
+  const worth = stake(game, contestant);
+  // A wager is lost whatever the setting says: that's what wagering is
+  const points = right ? Math.round(worth * factor(game, player, 'win')) : game.settings.penalty || clue.value === null ? 0 - Math.round(worth * factor(game, player, 'lose')) : 0;
   const along = broughtAlong(game, contestant);
   for (const id of [contestant, ...along]) addScore(game, id, points);
+  clue.last = { buzz: clue.buzz, order: clue.order, out: [...clue.out], turn: game.turn, n: clue.n, step: clue.step, pick: clue.pick };
   clue.result = { player, contestant, right, points, along };
   clue.buzz = null;
+  for (const s of clue.spots ?? []) if (s.player === player && s.right === undefined) s.right = right;
   if (right) {
     game.turn = contestant;
     return reveal(game, at);
   }
+  if (clue.pick !== undefined) { clue.tried = [...(clue.tried ?? []), clue.pick]; delete clue.pick; }
   clue.out = [...new Set([...clue.out, contestant, ...along])];
   clue.stage = 'question';
   if (contestants(game).every((x) => isOut(game, x.id))) return;
   setMedia(game, 'play', at);
   openBuzzers(game, at);
+}
+/** Takes the last right or wrong back, as long as nobody has buzzed since. They're answering again, and the host judges. */
+export function undo(game, at) {
+  const clue = current(game, 'question', 'open', 'answer');
+  const { last, result } = clue;
+  if (!last || !result || !playerById(game, last.buzz.player)) throw problem('There’s nothing to take back.', 409);
+  const back = [result.contestant, ...result.along];
+  for (const id of back) if (contestants(game).some((x) => x.id === id)) addScore(game, id, -result.points);
+  game.turn = contestants(game).some((x) => x.id === last.turn) ? last.turn : null;
+  if (clue.side === 'answer') { clue.side = 'question'; turnTo(game, last.n, at); clue.step = last.step; }
+  if (last.pick !== undefined && !result.right) clue.tried = clue.tried.filter((x) => x !== last.pick);
+  Object.assign(clue, { stage: 'buzzed', buzz: last.buzz, order: last.order, out: clue.out.filter((id) => last.out.includes(id) || !back.includes(id)), openAt: null, result: null, pick: last.pick, byHand: true });
+  const spot = clue.spots?.findLast((s) => s.player === result.player);
+  if (spot) delete spot.right;
+  delete clue.last;
+  setMedia(game, 'pause', at);
 }
 export function reveal(game, at) {
   const clue = current(game, 'question', 'open', 'sending', 'buzzed', 'locked');
@@ -334,42 +415,75 @@ export function reveal(game, at) {
 export function close(game, played = true) {
   const clue = current(game);
   if (played && !clue.kind) game.used.push(key(clue.c, clue.r));
-  if (clue.kind === 'final' && !Object.keys(game.final.marks).length) game.final = null;
+  leaveFinal(game);
   Object.assign(game, { phase: 'board', clue: null });
 }
 export function restore(game, c, r) {
   if (game.phase === 'clue') throw problem('Go back to the board first.', 409);
   game.used = game.used.filter((k) => k !== key(c, r));
 }
-/** Points by hand during a question, as a share of what it's worth: for second place, or a half right answer. */
-export function give(game, id, share) {
-  const { value, kind } = current(game);
-  if (kind || ![1, 0.5, -0.5, -1].includes(share) || !contestants(game).some((x) => x.id === id)) throw problem("Those points can't be given.");
-  const points = Math.round(value * share);
+/** Points by hand during a question: any number of `points`, or a `share` of what it's worth, for second place or a half right answer. */
+export function give(game, id, { share, points = null }) {
+  const clue = current(game);
+  if (!contestants(game).some((x) => x.id === id) || (points === null ? !clue.asks || !shares(game).includes(share) : !Number.isInteger(points) || Math.abs(points) > 1_000_000)) throw problem("Those points can't be given.");
+  points ??= Math.round(stake(game, id) * share);
   addScore(game, id, points);
+  clue.given = true;
   say(game, `${nameOf(game, id)} ${points < 0 ? 'loses' : 'gets'} ${Math.abs(points)}`);
 }
 
-// The final round: everyone wagers, then writes an answer, both in secret. Then the host goes through them.
+// The final: its steps from first to last. game.final is { part, wagers, answers, marks }: `part` is the step it's at, the wagers
+// last until the next step that asks for them, and the answers and marks are those of the question that's up, or was last.
 
 export function startFinal(game) {
   onBoard(game);
-  if (!game.board.final || !isPlayable(game.board.final)) throw problem('This board has no final question.', 409);
-  if (Object.keys(game.final?.marks ?? {}).length) throw problem('The final question has been played.', 409);
-  game.final = { wagers: {}, answers: {}, marks: {} };
-  const sorts = game.board.final.reply === 'order' && itemsOf(game.board.final).length > 1;
-  put(game, { kind: 'final', stage: 'wager', ...(sorts && { reply: 'order' }) });
-  if (sorts) mix(game);
+  const steps = stepsToPlay(game.board.final);
+  if (!steps.length) throw problem('This board has no final question.', 409);
+  if (game.final && !steps[game.final.part]) throw problem('The final question has been played.', 409);
+  game.final ??= { part: 0, wagers: {}, answers: {}, marks: {} };
+  putPart(game);
 }
-const mostWager = (game, id) => Math.max(game.board.final.cap, game.scores[id] ?? 0);
+function putPart(game) {
+  const { part } = game.final;
+  const step = stepsToPlay(game.board.final)[part];
+  if (step.type === 'question') Object.assign(game.final, { answers: {}, marks: {} });
+  put(game, { kind: 'final', type: step.type, part, ...(step.type === 'wager' && { stage: 'wager' }), ...(step.type === 'question' && step.worth === 'points' && { value: step.value }) });
+  if (step.type !== 'question') return;
+  // Written answers and orders come in as they're made, until the host says stop. The rest goes as it does on the board
+  const sorts = step.reply === 'order' && itemsOf(step).length > 1;
+  if (sorts) { game.clue.reply = 'order'; mix(game); } else if (!['write', 'order'].includes(step.reply)) ask(game, step.reply);
+}
+/** On to the final's next step. */
+export function onward(game) {
+  const clue = current(game);
+  if (clue.kind !== 'final' || ['loading', 'buzzed'].includes(clue.stage)) throw problem("That can't be done right now.", 409);
+  if (!stepsToPlay(game.board.final)[clue.part + 1]) throw problem('That was the last part.', 409);
+  game.final.part = clue.part + 1;
+  if (stepsToPlay(game.board.final)[game.final.part].type === 'wager') game.final.wagers = {};
+  putPart(game);
+}
+/** Going to the board or the scores: a step that has been played isn't played again, and one without points is. */
+function leaveFinal(game) {
+  const { clue, final } = game;
+  if (clue?.kind !== 'final') return;
+  const played = clue.stage === 'answer' || clue.given || clue.result || Object.keys(final.marks).length > 0 || clue.sent?.some((x) => x.share !== undefined);
+  if (played) final.part = clue.part + 1;
+  else if (clue.part === 0) game.final = null;
+}
+const wagerStep = ({ board, clue, final }) => stepsToPlay(board.final).slice(0, (clue?.part ?? final?.part ?? 0) + 1).findLast((x) => x.type === 'wager');
+function mostWager(game, id) {
+  const { cap, limit } = wagerStep(game) ?? { cap: 0, limit: 'cap' };
+  const has = Math.max(0, game.scores[id] ?? 0);
+  return limit === 'have' ? has : limit === 'more' ? Math.max(cap, has) : cap;
+}
+const leastWager = (game, id) => Math.min(wagerStep(game)?.least ?? 0, mostWager(game, id));
 const finalist = (game, player) => { const id = contestantOf(game, player); if (id === null || game.clue?.kind !== 'final') throw problem("There's no final question right now.", 409); return id; };
 export function wager(game, player, n) {
   const id = finalist(game, player);
   current(game, 'wager');
-  if (!Number.isInteger(n) || n < 0 || n > mostWager(game, id)) throw problem(`Wager a whole number from 0 to ${mostWager(game, id)}.`);
+  if (!Number.isInteger(n) || n < leastWager(game, id) || n > mostWager(game, id)) throw problem(`Wager a whole number from ${leastWager(game, id)} to ${mostWager(game, id)}.`);
   game.final.wagers[id] = n;
 }
-export function finalQuestion(game) { current(game, 'wager').stage = 'loading'; }
 export function write(game, player, text) {
   const id = finalist(game, player);
   current(game, 'writing');
@@ -380,29 +494,31 @@ export function lockFinal(game, locked) {
   if (clue.kind !== 'final' || (!locked && Object.keys(game.final.marks).length)) throw problem("That can't be done right now.", 409);
   clue.stage = locked ? 'locked' : 'writing';
 }
-/** `share` of their wager: 1 right, 0.5 half, 0 nothing, -0.5 loses half, -1 wrong. Marking again corrects it. */
+/** `share` of what it's worth to them: 1 right, 0.5 half, 0 nothing, -0.5 loses half, -1 wrong. Marking again corrects it. */
 export function mark(game, id, share) {
   current(game, 'locked', 'answer');
-  if (game.clue.kind !== 'final' || ![1, 0.5, 0, -0.5, -1].includes(share) || !contestants(game).some((x) => x.id === id)) throw problem("That can't be done right now.", 409);
-  const points = Math.round((game.final.wagers[id] ?? 0) * share);
+  if (game.clue.kind !== 'final' || game.clue.asks || !shares(game).includes(share) || !contestants(game).some((x) => x.id === id)) throw problem("That can't be done right now.", 409);
+  const points = Math.round(stake(game, id) * share) || 0;
   addScore(game, id, points - (game.final.marks[id]?.points ?? 0));
   game.final.marks[id] = { share, points };
 }
 
-const PLACES = [1, 0.5, 0, -0.5, -1];
+const PLACES = [1, 0.5, 0];
 /** What each contestant has sent, their last if it's more: [{ id, n?, order? }] */
 function sentLast(game) {
-  if (game.clue.kind === 'final') return contestants(game).filter(({ id }) => game.final.answers[id]?.length).map(({ id }) => ({ id, order: game.final.answers[id] }));
+  if (!game.clue.asks) return contestants(game).filter(({ id }) => game.final.answers[id]?.length).map(({ id }) => ({ id, order: game.final.answers[id] }));
   return contestants(game).flatMap(({ id }) => { const x = game.clue.sent?.findLast((y) => y.contestant === id); return x ? [{ id, n: x.n, order: x.order }] : []; });
 }
 /**
- * Marks by place, 0 for first. In the final: first wins their wager, second half, third nothing, fourth loses half, and the rest
- * all of it. On a question: first gets full points and second half. Whoever has no place comes after those who do.
+ * Marks by place, 0 for first. In the final its maker says what each place gets, and the last of those goes for the rest too.
+ * On the board: first gets full points and second half. Whoever has no place comes after those who do.
  */
 function giveOut(game, placed) {
-  if (game.clue.kind === 'final') for (const { id } of contestants(game)) mark(game, id, PLACES[placed.get(id) ?? placed.size] ?? -1);
+  const pays = game.clue.kind === 'final' ? paid(game) : PLACES;
+  const share = (id) => pays[placed.get(id) ?? placed.size] ?? pays.at(-1);
+  if (!game.clue.asks) for (const { id } of contestants(game)) mark(game, id, share(id));
   else {
-    for (const { id, n } of sentLast(game)) markSent(game, n, Math.max(0, placed.has(id) ? PLACES[placed.get(id)] ?? 0 : 0));
+    for (const { id, n } of sentLast(game)) markSent(game, n, game.clue.kind ? share(id) : placed.has(id) ? share(id) : 0);
     game.turn = [...placed].sort((a, b) => a[1] - b[1])[0][0];
   }
 }
@@ -422,7 +538,7 @@ export function markByCloseness(game) {
 /** The host says who did best: `ids` from first place on. */
 export function markPlaces(game, ids) {
   const clue = current(game, ...MARKABLE);
-  if (clue.kind ? clue.kind !== 'final' || !['locked', 'answer'].includes(clue.stage) : !clue.sent?.length) throw problem("That can't be done right now.", 409);
+  if (clue.asks ? !clue.sent?.length : clue.type !== 'question' || !['locked', 'answer'].includes(clue.stage)) throw problem("That can't be done right now.", 409);
   const sent = new Set(sentLast(game).map((x) => x.id));
   if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length || !ids.every((id) => sent.has(id))) throw problem('Pick who comes first.');
   giveOut(game, new Map(ids.map((id, place) => [id, place])));
@@ -466,7 +582,7 @@ export function useCard(game, player, cardId, targetId = null) {
   if (!card || !held || held.left === 0 || !isUsable(card)) throw problem("You can't use that.", 409);
   if (!['board', 'clue'].includes(game.phase)) throw problem('Wait for the game to start.', 409);
   const { clue } = game;
-  if (needsClue(card) && (!clue || clue.kind || clue.stage === 'answer')) throw problem('Use that while a question is up.', 409);
+  if (needsClue(card) && (!clue?.asks || clue.stage === 'answer')) throw problem('Use that while a question is up.', 409);
   const me = contestantOf(game, player);
   if (me === null) throw problem('Join a team first.', 409);
   const target = targetId === null ? null : playerById(game, targetId);
@@ -531,7 +647,7 @@ function shown(game, wordless) {
 function finalView(game, host, me) {
   const { wagers, answers, marks } = game.final;
   return {
-    wagered: Object.keys(wagers), answered: Object.keys(answers).filter((id) => Array.isArray(answers[id]) || answers[id].trim()), most: me === null ? 0 : mostWager(game, me),
+    wagered: Object.keys(wagers), answered: Object.keys(answers).filter((id) => Array.isArray(answers[id]) || answers[id].trim()), least: me === null ? 0 : leastWager(game, me), most: me === null ? 0 : mostWager(game, me),
     sheets: Object.fromEntries(contestants(game).filter((x) => host || x.id === me || marks[x.id]).map(({ id }) => [id, { wager: wagers[id] ?? null, ...(Array.isArray(answers[id]) ? { answer: '', order: answers[id] } : { answer: answers[id] ?? '' }), ...marks[id] }])),
   };
 }
@@ -552,10 +668,18 @@ function orderView(game, host) {
   const { clue } = game;
   if (!clue?.mixed) return {};
   const items = itemsOf(source(game));
-  const started = clue.kind === 'final'
+  const started = !clue.asks
     ? ['locked', 'answer'].includes(clue.stage) || (clue.stage === 'writing' && ((clue.n ?? 0) >= slides(game, 'question').length - 1 || Object.keys(game.final.answers).length > 0))
     : clue.sentFrom !== undefined;
   return { mixed: undefined, items: host || started ? clue.mixed.map((i, id) => ({ id, ...items[i] })) : null, ...((host || clue.stage === 'answer') && !source(game).judged && { right: rightOrder(game) }) };
+}
+/** The options, once everything on the question's slides is in, or the buzzers have been open. Which one is right comes out with the answer. */
+function choiceView(game, host) {
+  const { clue } = game;
+  if (clue?.after !== 'choice') return {};
+  const seen = clue.stage !== 'loading' && (clue.stage !== 'question' || clue.openedOnce || nextIs(game) === null);
+  const tell = host || clue.stage === 'answer';
+  return { options: host || seen ? optionsOf(game).map(({ name, file, right }, id) => ({ id, name, file, ...(tell && right && { right }) })) : null };
 }
 export function view(game, { host = false, you = null, online = () => true } = {}) {
   const { clue, board } = game;
@@ -573,14 +697,14 @@ export function view(game, { host = false, you = null, online = () => true } = {
     })),
     round: game.round, rounds: board.rounds.map((_, n) => roundName(board, n)), news: game.news ?? null,
     cards: board.cards ?? [], hand: player ? hands[you] ?? [] : [],
-    has: { intro: Boolean(board.intro), final: Boolean(board.final && isPlayable(board.final)) },
+    has: { intro: Boolean(board.intro), final: stepsToPlay(board.final).length > (game.final?.part ?? 0), begun: (game.final?.part ?? 0) > 0 },
     final: game.final && board.final ? finalView(game, host, player ? contestantOf(game, player) : null) : null,
     clue: clue && {
-      ...clue, category: clue.kind ? { intro: 'Before we start', final: board.final?.name || 'Final question' }[clue.kind] : grid(game)[clue.c].name, cap: clue.kind === 'final' ? board.final.cap : undefined, ...sentView(clue, host, player ? contestantOf(game, player) : null), ...orderView(game, host),
+      ...clue, last: undefined, category: clue.kind ? { cover: board.title, intro: 'Before we start', final: (clue.type === 'question' && source(game).name) || board.final?.name || 'Final question' }[clue.kind] : grid(game)[clue.c].name, ...sentView(clue, host, player ? contestantOf(game, player) : null), ...orderView(game, host), ...choiceView(game, host),
       slide: waiting ? null : shown(game, clue.stage === 'loading' && !host),
       // Pictures of the question's later slides, so they're there at once. Their names give nothing away
       preload: clue.side === 'question' && !waiting ? questionMedia(game).filter((m) => m.kind === 'image').map((m) => m.file) : [],
-      ...(host && { canSort: !clue.kind && itemsOf(source(game)).length > 1, answers: slides(game, 'answer'), crib: crib(game), notes: slideOf(game).notes ?? '', next: waiting ? null : nextIs(game), n: clue.n ?? 0, count: slides(game).length }),
+      ...(host && { canUndo: Boolean(clue.last && ['question', 'open', 'answer'].includes(clue.stage)), canList: !waiting && itemsOf(source(game)).length > 1, judged: Boolean(source(game).judged), wager: waiting ? wagerStep(game) : undefined, parts: clue.kind === 'final' ? stepsToPlay(board.final).length : undefined, nextPart: clue.kind === 'final' ? stepsToPlay(board.final)[clue.part + 1]?.type : undefined, pays: clue.kind === 'final' ? paid(game) : undefined, answers: waiting ? [] : slides(game, 'answer'), crib: waiting ? '' : crib(game), notes: waiting ? '' : slideOf(game).notes ?? '', next: waiting ? null : nextIs(game), n: clue.n ?? 0, count: waiting ? 0 : slides(game).length }),
     },
   };
 }

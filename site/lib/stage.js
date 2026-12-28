@@ -29,13 +29,60 @@ export function makeBoard(onpick = null) {
 }
 export const boardData = (s) => ({ board: s.board, columns: s.board.length, rows: s.board[0].clues.length });
 
-/** The open clue. It loads behind a cover, and the cover comes off at the same moment for everyone. */
-export function makeClue(live) {
+/** What the question that's up is worth to someone. In the final that can be their own wager, which only they and the host know. */
+export const stakeOf = (s, id) => s.clue?.value ?? s.final?.sheets[id]?.wager ?? 0;
+export const myId = (s) => { const me = s.players.find((p) => p.id === s.you); return me ? (s.settings.teams ? me.team : me.id) : null; };
+/** Whether this page's player buzzed first and now picks an option ('choice') or a spot ('spot'). */
+export const myTurn = (s, after) => Boolean(s.you) && s.clue?.stage === 'buzzed' && s.clue.after === after && s.clue.buzz.player === s.you;
+const optionName = (x) => x.name || `Option ${x.id + 1}`;
+const optionLook = (clue, x) => (x.right ? 'right' : clue.pick === x.id ? 'picked' : clue.tried?.includes(x.id) ? 'tried' : '');
+/** The options beside the slide. `onpick(id)` is for players, who can press them when it's their turn. */
+export const makeOptions = (onpick = null) => region('section.options', (d) => d.options && [d.title && h('h2', {}, d.title), h('ol', { class: d.options.every((x) => x.file) ? 'pictures' : '' }, d.options.map((x) => h('li', {}, h(onpick ? 'button.option' : 'div.option', { class: [x.look, x.file ? 'pictured' : ''].join(' '), disabled: onpick ? !d.mine || x.look === 'tried' : null, 'data-keep': `option ${x.id}`, onclick: onpick && (() => onpick(x.id)) },
+  x.file && h('img', { src: `/media/${x.file}`, alt: x.name ? '' : optionName(x), draggable: false }), x.name && h('span', {}, x.name), x.note && h('small', {}, x.note)))))]);
+export function optionData(s, title = '', canPick = true) {
+  const { clue } = s;
+  if (!clue?.options) return { options: null };
+  return { title, mine: myTurn(s, 'choice') && canPick, options: clue.options.map((x) => { const look = optionLook(clue, x); return { ...x, look, note: { right: 'Right', picked: 'Picked', tried: 'Wrong' }[look] }; }) };
+}
+
+/**
+ * The open clue. It loads behind a cover, and the cover comes off at the same moment for everyone.
+ * `onpick(id)` and `onspot(x, y)` are for players: pressing an option's picture on the slide, or a place on it.
+ */
+export function makeClue(live, { onpick = null, canPick = () => true, onspot = null } = {}) {
   const cover = h('div.cover');
   const holder = h('div.slide-holder');
+  // Over the slide: options that are pictures on it, and the spots people clicked
+  const pad = region('div.pad', (d) => [
+    d.pictures.map((x) => h(d.mine && x.look !== 'tried' ? 'button.pad-option' : 'div.pad-option', { class: x.look, title: x.name, 'aria-label': x.name, style: `left:${x.x / 12.8}%;top:${x.y / 7.2}%;width:${x.w / 12.8}%;height:${x.h / 7.2}%;rotate:${x.r}deg`, onclick: d.mine && x.look !== 'tried' ? () => onpick(x.id) : null })),
+    d.spots.map((x) => h('div.spot', { class: `hue-${x.color} ${x.look} ${x.y < 0.16 ? 'below' : ''} ${x.x < 0.12 ? 'from-left' : x.x > 0.88 ? 'from-right' : ''}`, style: `left:${x.x * 100}%;top:${x.y * 100}%` }, h('span', {}, x.name)))]);
+  pad.el.addEventListener('click', (event) => {
+    if (!pad.el.classList.contains('live')) return;
+    const box = pad.el.getBoundingClientRect();
+    onspot(Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)), Math.min(1, Math.max(0, (event.clientY - box.top) / box.height)));
+  });
+  const sheet = h('div.slide-sheet', {}, holder, pad.el);
+  const view = h('div.slide-view', {}, sheet);
+  const zoom = h('button.button.dark.zoom', { hidden: true, type: 'button', onclick: () => setZoom(!view.classList.contains('zoomed')) }, 'Zoom in');
+  function setZoom(on) {
+    if (on === view.classList.contains('zoomed')) return;
+    view.classList.toggle('zoomed', on);
+    zoom.textContent = on ? 'Zoom out' : 'Zoom in';
+    if (on) view.scrollTo((view.scrollWidth - view.clientWidth) / 2, (view.scrollHeight - view.clientHeight) / 2);
+  }
+  function drawPad(s) {
+    const { clue } = s;
+    const up = clue.stage !== 'loading' && clue.side === 'question';
+    const pictures = up && clue.options && clue.slide.layout === 'free' ? clue.options.flatMap((x) => { const o = x.file && clue.slide.objs.find((y) => y.type === 'image' && y.media?.file === x.file); return o ? [{ id: x.id, name: optionName(x), look: optionLook(clue, x), x: o.x, y: o.y, w: o.w, h: o.h, r: o.r ?? 0 }] : []; }) : [];
+    const spots = up ? (clue.spots ?? []).filter((x) => x.n === (clue.n ?? 0)).map((x) => ({ x: x.x, y: x.y, name: playerName(s, x.player), color: contestants(s).find((y) => y.id === x.contestant)?.color ?? 0, look: x.right === undefined ? 'now' : x.right ? 'right' : 'tried' })) : [];
+    pad.set({ mine: Boolean(onpick) && myTurn(s, 'choice') && canPick(), pictures, spots });
+    pad.el.classList.toggle('live', up && Boolean(onspot) && myTurn(s, 'spot'));
+    zoom.hidden = !onspot || !up || clue.after !== 'spot';
+    if (zoom.hidden) setZoom(false);
+  }
   const ribbon = region('div.ribbon-place', (r) => r && h('div.ribbon', { class: r.kind }, h('strong', {}, r.text), r.more && h('span', {}, r.more)));
-  const head = region('div.clue-head', (d) => [d.value !== null && h('span.clue-value', { class: `hue-${d.c}` }, String(d.value)), h('span.clue-category', {}, d.category || `Category ${d.c + 1}`), d.answer && h('span.clue-side', {}, 'Answer')]);
-  const el = h('div.clue', {}, head.el, h('div.slide-frame', {}, holder, cover), ribbon.el);
+  const head = region('div.clue-head', (d) => [d.value !== null && h('span.clue-value', { class: `hue-${d.c}` }, d.own ? `Your wager: ${d.value}` : String(d.value)), h('span.clue-category', {}, d.category || `Category ${d.c + 1}`), d.answer && h('span.clue-side', {}, 'Answer')]);
+  const el = h('div.clue', {}, head.el, h('div.slide-frame', {}, view, cover), zoom, ribbon.el);
   const uncover = alarm(live);
   let shown = null;
   const waiting = (clue, big, small) => { cover.replaceChildren(h('span.cover-value', { class: String(big).length > 7 ? 'long' : '' }, String(big)), h('span', {}, small)); cover.className = `cover hue-${clue.c ?? 1}`; cover.hidden = false; };
@@ -46,8 +93,9 @@ export function makeClue(live) {
     update(s) {
       const { clue } = s;
       if (!clue) return clear();
-      head.set({ c: clue.c ?? 1, value: clue.value, category: clue.category, answer: clue.side === 'answer' });
-      if (clue.stage === 'wager') { clear(); ribbon.set(null); return waiting(clue, clue.category, 'Make your wager'); }
+      const own = clue.kind === 'final' && clue.type === 'question' && clue.value === null && !s.host ? s.final?.sheets[myId(s)]?.wager : null;
+      head.set({ c: clue.c ?? 1, value: clue.value ?? own ?? null, own: Boolean(own), category: clue.category, answer: clue.side === 'answer' });
+      if (clue.stage === 'wager') { clear(); ribbon.set(null); zoom.hidden = true; pad.set({ pictures: [], spots: [] }); return waiting(clue, clue.category, 'Make your wager'); }
       const id = `${clue.seq} ${clue.side} ${clue.n ?? 0}`;
       if (shown?.id !== id) {
         clear();
@@ -61,6 +109,7 @@ export function makeClue(live) {
         }
       }
       shown.slide.update(clue.slide);
+      drawPad(s);
       if (clue.stage === 'loading') return;
       // Later clues' covers come off with this same alarm, so an old one can't uncover a new clue
       uncover(clue.showAt, () => { cover.hidden = true; });
@@ -68,7 +117,7 @@ export function makeClue(live) {
       const order = clue.order.slice(1, 4).map((p) => `${playerName(s, p.player)} +${((p.ms - clue.order[0].ms) / 1000).toFixed(2)}s`).join('   ');
       if (clue.stage === 'buzzed') {
         const team = s.settings.teams ? ` for ${nameOf(s, clue.buzz.contestant)}` : '';
-        ribbon.set({ kind: 'buzzed', text: `${playerName(s, clue.buzz.player)} buzzed${team}`, more: order });
+        ribbon.set({ kind: 'buzzed', text: clue.pick !== undefined && clue.options ? `${playerName(s, clue.buzz.player)} picked ${optionName(clue.options[clue.pick])}` : `${playerName(s, clue.buzz.player)} buzzed${team}`, more: order });
       } else if (clue.result) {
         const { right, points, contestant } = clue.result;
         const over = clue.stage === 'answer' && !right;
@@ -102,11 +151,14 @@ export function sortedBy({ clue }, order) {
   return { list: order.map((id, i) => { const { name, file } = clue.items.find((x) => x.id === id); return { name, file, hit: clue.right && clue.right[i] === id }; }), ...(clue.right && compareOrder(order, clue.right)) };
 }
 const SHARES = { 1: 'Right', 0.5: 'Half right', 0: 'Nothing lost', '-0.5': 'Half wrong', '-1': 'Wrong' };
+/** The host's buttons for a mark: the names given, and whatever else the final's maker thought of. */
+const marks = (names, pays = []) => [...new Map([...names, ...pays.filter((x) => !names.some(([y]) => x === y)).map((x) => [x, `${Math.round(x * 100)}%`.replace('-', '−')])])].sort((a, b) => b[0] - a[0]);
+const signed = (n) => `${n > 0 ? '+' : ''}${score(n)}`;
 /** The final round's answers, as the host marks them. `onmark(id, share)` gives the host the buttons. */
-export const makeSheets = (onmark = null) => region('ul.sheets', ({ rows }) => rows.map((x) => h('li.sheet', { class: `hue-${x.color}` },
-  h('div', {}, h('strong', {}, x.name), x.sorted ? orderList(x.sorted) : h('p', {}, x.answer || 'No answer'), h('small', {}, x.wager === null ? 'No wager' : `Wagered ${score(x.wager)}`, x.share !== undefined && `. ${SHARES[x.share]}: ${x.points > 0 ? '+' : ''}${score(x.points)}`)),
-  onmark && h('div.row', {}, [[1, 'Right'], [0.5, 'Half'], [0, 'Nothing'], [-0.5, 'Lose half'], [-1, 'Wrong']].map(([share, name]) => h('button.button.dark', { 'aria-pressed': String(x.share === share), onclick: () => onmark(x.id, share) }, name))))));
-export const sheetRows = (s, all) => ({ rows: s.final ? contestants(s).filter((x) => s.final.sheets[x.id] && (all || s.final.sheets[x.id].share !== undefined)).map((x) => ({ id: x.id, name: x.name, color: x.color, ...s.final.sheets[x.id], sorted: sortedBy(s, s.final.sheets[x.id].order) })) : [] });
+export const makeSheets = (onmark = null) => region('ul.sheets', ({ rows, wagered, pays }) => rows.map((x) => h('li.sheet', { class: `hue-${x.color}` },
+  h('div', {}, h('strong', {}, x.name), x.sorted ? orderList(x.sorted) : h('p', {}, x.answer || 'No answer'), h('small', {}, [wagered && (x.wager === null ? 'No wager' : `Wagered ${score(x.wager)}`), x.share !== undefined && `${SHARES[x.share] ?? 'Marked'}: ${signed(x.points)}`].filter(Boolean).join('. '))),
+  onmark && h('div.row', {}, marks([[1, 'Right'], [0.5, 'Half'], [0, 'Nothing'], [-0.5, 'Lose half'], [-1, 'Wrong']], pays).map(([share, name]) => h('button.button.dark', { 'aria-pressed': String(x.share === share), onclick: () => onmark(x.id, share) }, name))))));
+export const sheetRows = (s, all) => ({ wagered: s.clue?.value === null || !s.clue, pays: s.clue?.pays, rows: s.final ? contestants(s).filter((x) => s.final.sheets[x.id] && (all || s.final.sheets[x.id].share !== undefined)).map((x) => ({ id: x.id, name: x.name, color: x.color, ...s.final.sheets[x.id], sorted: sortedBy(s, s.final.sheets[x.id].order) })) : [] });
 /** A picture, as big as the screen allows, on this screen only. */
 export function showPicture(file, name) {
   const dialog = h('dialog.picture-big', { onclose: () => dialog.remove(), onclick: () => dialog.close() }, h('img', { src: `/media/${file}`, alt: `Sent by ${name}` }), h('button.button', {}, 'Close'));
@@ -115,13 +167,13 @@ export function showPicture(file, name) {
 }
 const after = (ms) => { const s = ms / 1000; return s < 60 ? `${s.toFixed(1)} s` : `${Math.floor(s / 60)} min ${Math.floor(s % 60)} s`; };
 /** What everyone sent in, first in first. `onmark(n, share)` gives the host the buttons. */
-export const makeSent = (onmark = null) => region('ol.sheets.sent', ({ rows, value }) => rows.map((x) => h('li.sheet', { class: `hue-${x.color}` },
+export const makeSent = (onmark = null) => region('ol.sheets.sent', ({ rows, pays }) => rows.map((x) => h('li.sheet', { class: `hue-${x.color}` },
   h('div', {}, h('div.sent-head', {}, h('strong', {}, x.name), h('small', {}, after(x.ms))), x.text && h('p', {}, x.text), orderList(x.sorted),
     x.files.length > 0 && h('div.sent-pictures', {}, x.files.map((file) => h('button', { 'aria-label': `See ${x.name}’s picture bigger`, onclick: () => showPicture(file, x.name) }, h('img', { src: `/media/${file}`, alt: '' })))),
     !onmark && x.share !== undefined && h('small', {}, x.points ? `${x.points > 0 ? '+' : '−'}${score(Math.abs(x.points))}` : 'No points')),
-  onmark && h('div.sent-marks', {}, [[1, 'Full'], [0.5, 'Half'], [0, 'None'], [-1, 'Wrong']].map(([share, name]) => h('button.button.dark', { 'aria-pressed': String(x.share === share), 'data-keep': `${x.n} ${share}`, onclick: () => onmark(x.n, share) }, h('span', {}, name), h('small', {}, `${share > 0 ? '+' : share < 0 ? '−' : ''}${score(Math.round(value * Math.abs(share)))}`)))))));
+  onmark && h('div.sent-marks', {}, marks([[1, 'Full'], [0.5, 'Half'], [0, 'None'], [-1, 'Wrong']], pays).map(([share, name]) => h('button.button.dark', { 'aria-pressed': String(x.share === share), 'data-keep': `${x.n} ${share}`, onclick: () => onmark(x.n, share) }, h('span', {}, name), h('small', {}, `${share > 0 ? '+' : share < 0 ? '−' : ''}${score(Math.round(x.stake * Math.abs(share)))}`)))))));
 /** `mine`: leave out a player's own answer while they can still change it, as they have it in front of them. */
-export const sentRows = (s, mine = false) => ({ value: s.clue?.value, rows: (s.clue?.sent ?? []).filter((x) => !mine || x.share !== undefined || s.clue.stage === 'answer').map((x) => { const who = contestants(s).find((y) => y.id === x.contestant); return { ...x, sorted: sortedBy(s, x.order), name: `${who?.name ?? 'Someone'}${s.settings.teams ? ` (${playerName(s, x.player)})` : ''}`, color: who?.color ?? 0 }; }) });
+export const sentRows = (s, mine = false) => ({ pays: s.clue?.pays, rows: (s.clue?.sent ?? []).filter((x) => !mine || x.share !== undefined || s.clue.stage === 'answer').map((x) => { const who = contestants(s).find((y) => y.id === x.contestant); return { ...x, stake: stakeOf(s, x.contestant), sorted: sortedBy(s, x.order), name: `${who?.name ?? 'Someone'}${s.settings.teams ? ` (${playerName(s, x.player)})` : ''}`, color: who?.color ?? 0 }; }) });
 /** Shows what just happened (dice, gimmicks), but not what happened before the page opened. */
 export function makeNews() {
   let seen = null;
