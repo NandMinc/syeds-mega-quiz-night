@@ -8,6 +8,7 @@ import { fillSquare, isFree } from '../lib/paste.js';
 import { openPreview } from '../lib/preview.js';
 import { makeSheet } from '../lib/free.js';
 import { makeSlide } from '../lib/slide.js';
+import { categoryLook } from '../lib/stage.js';
 import { ACCEPT, fromLink, upload as send } from '../lib/upload.js';
 import { fromBoard, fromList } from './borrow.js';
 import { drawKit } from './kit.js';
@@ -200,15 +201,31 @@ export async function editor(app, id) {
     if (!grid.isConnected) section.replaceChildren(...boardPart);
     drawBoard();
   }
+  /** Puts a picture with a category's name. */
+  const setPicture = tryTo(async (category, file) => {
+    if (!file) return;
+    toast('Uploading the picture…');
+    const media = await send(file);
+    if (!media) return;
+    if (media.kind !== 'image') throw new Error('That isn’t a picture.');
+    category.file = media.file;
+    update();
+  });
+  function choosePicture(category) {
+    const picker = h('input', { type: 'file', accept: ACCEPT.image, onchange() { setPicture(category, this.files[0]); } });
+    picker.click();
+  }
   function drawBoard() {
     const all = round.categories.flatMap((c) => c.clues);
     progress.textContent = `${all.filter(isPlayable).length} of ${all.length} questions written`;
     grid.style.setProperty('--columns', round.categories.length);
     grid.replaceChildren(
       ...round.categories.map((category, c) => h('div.edit-head', paint(category.color ?? c),
-        h('textarea', { value: category.name, rows: 2, maxLength: LIMITS.category, placeholder: `Category ${c + 1}`, 'aria-label': `Name of category ${c + 1}`, oninput() { category.name = this.value.replace(/\n/g, ' '); changed(); }, onkeydown(event) { if (event.key === 'Enter') { event.preventDefault(); this.blur(); } } }),
+        category.file && h('button.head-picture', { title: 'Take the picture off', 'aria-label': `Take the picture off category ${c + 1}`, onclick() { delete category.file; update(); } }, h('img', { src: `/media/${category.file}`, alt: '', draggable: false }), h('span', { 'aria-hidden': 'true' }, '×')),
+        h('textarea', { value: category.name, rows: 2, maxLength: LIMITS.category, placeholder: category.file ? 'Name (optional)' : `Category ${c + 1}`, onpaste(event) { const file = [...event.clipboardData.files].find((x) => x.type.startsWith('image/')); if (file) { event.preventDefault(); setPicture(category, file); } }, 'aria-label': `Name of category ${c + 1}`, oninput() { category.name = this.value.replace(/\n/g, ' '); changed(); }, onkeydown(event) { if (event.key === 'Enter') { event.preventDefault(); this.blur(); } } }),
         h('div.edit-head-tools', {},
           h('button.swatch', { title: 'Change the colour', 'aria-label': `Change the colour of category ${c + 1}`, onclick: () => pickColor(category, c) }),
+          h('button', { title: category.file ? 'Change the picture' : 'Add a picture, or paste one in the name', 'aria-label': `${category.file ? 'Change the' : 'Add a'} picture of category ${c + 1}`, onclick: () => choosePicture(category) }, '🖼️'),
           c > 0 && h('button', { title: 'Move left', 'aria-label': `Move category ${c + 1} left`, onclick: () => move(c, c - 1) }, '←'),
           c < round.categories.length - 1 && h('button', { title: 'Move right', 'aria-label': `Move category ${c + 1} right`, onclick: () => move(c, c + 1) }, '→'),
           round.categories.length > 1 && h('button', { title: 'Remove category', 'aria-label': `Remove category ${c + 1}`, onclick: () => removeCategory(c) }, '×')))),
@@ -289,7 +306,7 @@ export async function editor(app, id) {
       const [cc, rr] = [to % round.categories.length, Math.floor(to / round.categories.length)];
       if (way && !peek) { [c, r, side, at] = [cc, rr, 'question', 0]; build(); }
       const category = round.categories[cc];
-      return { clue: category.clues[rr], name: category.name || `Category ${cc + 1}`, hue: category.color ?? cc, value: category.clues[rr].value };
+      return { clue: category.clues[rr], name: category.name || `Category ${cc + 1}`, named: Boolean(category.name), file: category.file, hue: category.color ?? cc, value: category.clues[rr].value };
     };
     const stage = h('div.preview-frame');
     let previewTimer;
@@ -453,7 +470,7 @@ export async function editor(app, id) {
       };
       dialog.replaceChildren(
         h('header', paint(hue),
-          h('div.clue-editor-title', {}, h('span', {}, category.name || `Category ${c + 1}`), !isFinal && h('label', {}, h('input', { type: 'number', min: 0, max: LIMITS.value, step: 50, value: clue.value, 'aria-label': 'Points', onchange() { clue.value = Math.min(LIMITS.value, Math.max(0, Math.round(Number(this.value) || 0))); this.value = clue.value; changed(); } }), 'points')),
+          h('div.clue-editor-title', {}, h('span.clue-category', {}, categoryLook(category, `Category ${c + 1}`)), !isFinal && h('label', {}, h('input', { type: 'number', min: 0, max: LIMITS.value, step: 50, value: clue.value, 'aria-label': 'Points', onchange() { clue.value = Math.min(LIMITS.value, Math.max(0, Math.round(Number(this.value) || 0))); this.value = clue.value; changed(); } }), 'points')),
           h('div.row', {},
             !isFinal && h('button.button', { title: 'Copy this question, to paste it in another square or board', onclick() { try { localStorage.setItem('question', JSON.stringify(clue)); toast('Question copied. Open another square, here or in another board, and press Paste.'); build(); } catch { toast('Your browser didn’t let the site copy that.', true); } } }, 'Copy'),
             !isFinal && copied() && h('button.button', { title: 'Put the copied question here', async onclick() { const from = copied(); if (!from || (!isFree(clue) && !await ask('Replace this question?', { text: 'The copied one takes its place. The points stay as they are.', yes: 'Replace', danger: true }))) return; fillSquare(category, r, from); [side, at] = ['question', 0]; changed(); build(); } }, 'Paste'),

@@ -856,7 +856,7 @@ export function view(game, { host = false, you = null, online = () => true } = {
       badges: (hands[p.id] ?? []).map((x) => cardOf(game, x.card)).filter((x) => x?.kind === 'class').map((x) => x.name), ...(host && { hand: hands[p.id] ?? [] }) })),
     teams: game.settings.teams ? game.teams : [],
     board: game.phase === 'lobby' && !host ? null : grid(game).map((category, c) => ({
-      name: category.name, color: category.color ?? c,
+      name: category.name, file: category.file, color: category.color ?? c,
       clues: category.clues.map((x, r) => ({ value: x.value, used: game.used.includes(key(c, r)), empty: !isPlayable(x) })),
     })),
     round: game.round, rounds: board.rounds.map((_, n) => roundName(board, n)), news: game.news ?? null,
@@ -864,7 +864,7 @@ export function view(game, { host = false, you = null, online = () => true } = {
     has: { intro: Boolean(board.intro), final: stepsToPlay(board.final).length > (game.final?.part ?? 0), begun: (game.final?.part ?? 0) > 0 },
     final: game.final && board.final ? finalView(game, host, player ? contestantOf(game, player) : null) : null,
     clue: clue && {
-      ...clue, last: undefined, category: clue.kind ? { cover: board.title, intro: 'Before we start', final: (clue.type === 'question' && source(game).name) || board.final?.name || 'Final question' }[clue.kind] : grid(game)[clue.c].name, timeLeft: undefined, target: (host || clue.stage === 'answer') && NUMBERS.includes(clue.reply) ? targetOf(game) ?? undefined : undefined, ...(clue.daily && { daily: { ...clue.daily, most: waiting && clue.daily.contestant !== null ? mostDaily(game, clue.daily.contestant) : null } }), ...sentView(clue, host, player ? contestantOf(game, player) : null), ...orderView(game, host), ...choiceView(game, host),
+      ...clue, last: undefined, category: clue.kind ? { cover: board.title, intro: 'Before we start', final: (clue.type === 'question' && source(game).name) || board.final?.name || 'Final question' }[clue.kind] : grid(game)[clue.c].name, categoryFile: clue.kind ? undefined : grid(game)[clue.c].file, timeLeft: undefined, target: (host || clue.stage === 'answer') && NUMBERS.includes(clue.reply) ? targetOf(game) ?? undefined : undefined, ...(clue.daily && { daily: { ...clue.daily, most: waiting && clue.daily.contestant !== null ? mostDaily(game, clue.daily.contestant) : null } }), ...sentView(clue, host, player ? contestantOf(game, player) : null), ...orderView(game, host), ...choiceView(game, host),
       slide: waiting ? null : shown(game, clue.stage === 'loading' && !host),
       // Pictures of the question's later slides, so they're there at once. Their names give nothing away
       hue: clue.kind ? undefined : grid(game)[clue.c].color ?? clue.c,

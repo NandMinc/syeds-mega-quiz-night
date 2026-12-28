@@ -432,3 +432,15 @@ it('places also go for text answers, and for wagers in the final', () => {
   assert.deepEqual(people.map((p) => game.scores[p.id]), [900, 950, 1000, 1050, 1100, 900]);
   assert.equal(cleanBoard(game.board).final.steps[1].judged, true);
 });
+it('a category can have a picture, with or without a name', () => {
+  const file = `${'a'.repeat(22)}.png`;
+  const { game, people: [a] } = setup({ change: (b) => { Object.assign(b.rounds[0].categories[0], { name: '', file }); } });
+  const board = () => g.view(game, { you: a.id }).board;
+  assert.deepEqual([board()[0].name, board()[0].file, board()[1].file], ['', file, undefined]);
+  open(game);
+  assert.equal(g.view(game, { you: a.id }).clue.categoryFile, file);
+  const bad = emptyBoard('Test');
+  bad.rounds[0].categories[0].file = '../secret.png';
+  assert.throws(() => cleanBoard(bad), { status: 400 });
+  assert.equal('file' in cleanBoard(emptyBoard('Test')).rounds[0].categories[0], false);
+});
