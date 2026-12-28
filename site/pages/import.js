@@ -3,7 +3,7 @@ import { cleanBoard, emptyClue, emptySlide, emptyStep, LIMITS, roundName, setSli
 import { MOST } from '/shared/free.js';
 import { api, h, toast } from '../lib/dom.js';
 import { makeSheet } from '../lib/free.js';
-import { itemsFrom, LEAST, optionsFrom, sortDeck, tidy, wantsChoice, wantsOrder, wantsPicture, wantsSpot } from '../lib/deck.js';
+import { itemsFrom, LEAST, optionsFrom, sortDeck, tidy, wantsChoice, wantsOrder, wantsPicture, wantsSeveral, wantsSpot } from '../lib/deck.js';
 import { hasPicture, readDeck } from '../lib/pptx.js';
 import { upload } from '../lib/upload.js';
 
@@ -82,7 +82,7 @@ export async function importDeck(file, { say = () => {}, signal } = {}) {
     } else if (x.question.length && !wantsPicture(said)) {
       const { items, known } = optionsFrom(slidesOf(clue, 'question'), slidesOf(clue, 'answer'), LIMITS.items);
       // A list of lines is there to pick from. Pictures may just be pictures, so there it takes the words too
-      if (items.length && (!items[0].file || wantsChoice(said))) { Object.assign(clue, { reply: 'choice', items: items.map((y) => ({ ...y, name: y.name.slice(0, LIMITS.option) })) }); (known ? picks : unpicked).push(slides[x.question[0]].n); } else if (wantsSpot(said) && clue.question.objs?.some((o) => o.type === 'image')) { clue.reply = 'spot'; spots.push(slides[x.question[0]].n); }
+      if (items.length && !wantsSeveral(said) && (!items[0].file || wantsChoice(said))) { Object.assign(clue, { reply: 'choice', items: items.map((y) => ({ ...y, name: y.name.slice(0, LIMITS.option) })) }); (known ? picks : unpicked).push(slides[x.question[0]].n); } else if (wantsSpot(said) && clue.question.objs?.some((o) => o.type === 'image')) { clue.reply = 'spot'; spots.push(slides[x.question[0]].n); }
     }
     if (/[*?!]/.test(x.label)) clue.question.notes = `On the board: ${x.label}\n${clue.question.notes ?? ''}`.trim();
     return clue;

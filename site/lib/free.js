@@ -128,7 +128,7 @@ export function makeSheet({ still = false, editing = false, play = null } = {}) 
   return {
     el, nodes,
     draw(slide) {
-      el.style.background = slide.bgMedia ? `center / cover url("${fileOf(slide.bgMedia)}")` : GRADIENTS[slide.bg] ?? slide.bg;
+      el.style.background = slide.bgMedia ? `center / ${slide.bgFit === 'fill' ? '100% 100%' : 'cover'} url("${fileOf(slide.bgMedia)}")` : GRADIENTS[slide.bg] ?? slide.bg;
       for (const [id, node] of nodes) if (!slide.objs.some((o) => o.id === id)) { node.player?.destroy(); node.el.remove(); nodes.delete(id); }
       slide.objs.forEach((o, i) => {
         let node = nodes.get(o.id);

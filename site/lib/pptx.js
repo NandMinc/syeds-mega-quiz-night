@@ -2,6 +2,7 @@
 // Nothing in the file is run or shown as HTML: only text, numbers and media are taken out of it.
 import { readYouTube } from '/shared/board.js';
 import { BG, MOST, SHEET } from '/shared/free.js';
+import { isWayOn } from './deck.js';
 
 const uid = () => [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('');
 const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
@@ -321,6 +322,7 @@ export async function readDeck(file, miss) {
         const nv = kids(el)[0];
         const target = linksIn(nv)[0] ?? linksIn(kid(el, 'txBody'))[0] ?? groups.map((g) => linkOf(kid(g, 'nvGrpSpPr', 'cNvPr', 'hlinkClick'))).find((x) => x >= 0);
         if (target !== undefined && isBoard(target) && at.w * at.h < SHEET.w * SHEET.h * 0.4) return; // the way back to the board, which the host's page has
+        if (target !== undefined && el.localName === 'sp' && isWayOn({ ...at, text: textOf(kid(el, 'txBody')).trim() })) return;
 
         if (el.localName === 'cxnSp' || geometry === 'line' || /^straightConnector/.test(geometry)) {
           if (!edge) return;
@@ -388,11 +390,11 @@ export async function readDeck(file, miss) {
       const back = [slide, layout, master].filter(Boolean);
       const bgOf = back.map((p) => ({ p, bg: kid(p.xml, 'cSld', 'bg') })).find((x) => x.bg);
       const bgPr = kid(bgOf?.bg, 'bgPr');
-      let [bg, bgMedia] = [null, null];
+      let [bg, bgMedia, bgFit] = [null, null, null];
       if (bgPr) {
         const grad = kid(bgPr, 'gradFill');
         const f = fill(bgPr);
-        if (grad && stopsOf(grad).length > 1) { const stops = stopsOf(grad); const angle = num(kid(grad, 'lin'), 'ang') / 60_000; const media = await save(() => blend(stops, angle), `blend ${angle} ${JSON.stringify(stops)}`, 0).catch(() => null); bgMedia = media; bg = f?.hex; } else if (f?.blip) { const media = await file(bgOf.p.rels.get(rid(kid(f.blip, 'blip'))), 'The background picture'); bgMedia = media?.kind === 'image' ? media : null; } else bg = f?.hex;
+        if (grad && stopsOf(grad).length > 1) { const stops = stopsOf(grad); const angle = num(kid(grad, 'lin'), 'ang') / 60_000; const media = await save(() => blend(stops, angle), `blend ${angle} ${JSON.stringify(stops)}`, 0).catch(() => null); bgMedia = media; bg = f?.hex; } else if (f?.blip) { const media = await file(bgOf.p.rels.get(rid(kid(f.blip, 'blip'))), 'The background picture'); bgMedia = media?.kind === 'image' ? media : null; if (bgMedia && isStretched(f.blip)) bgFit = 'fill'; } else bg = f?.hex;
       } else bg = color(kid(bgOf?.bg, 'bgRef'))?.hex;
       const off = (p) => p?.xml.getAttribute('showMasterSp') === '0';
       const behind = [...(off(slide) || off(layout) ? [] : flat(kid(master?.xml, 'cSld', 'spTree'), master)), ...(off(slide) ? [] : flat(kid(layout?.xml, 'cSld', 'spTree'), layout))].filter(({ el }) => !phOf(el));
@@ -418,7 +420,7 @@ export async function readDeck(file, miss) {
       if (objs.length > MOST.objs) lost(`Everything after the first ${MOST.objs} things on it`);
       const notesPart = slide.to('notesSlide') && await part(slide.to('notesSlide'));
       const notes = notesPart ? all(notesPart.xml, 'sp').filter((x) => phOf(x)?.getAttribute('type') === 'body').map((x) => textOf(kid(x, 'txBody'))).join('\n').trim() : '';
-      return { layout: 'free', text: '', media: null, bg: bg ?? (bgMedia ? BG : '#ffffff'), bgMedia, objs: objs.slice(0, MOST.objs), notes: notes.slice(0, MOST.notes) };
+      return { layout: 'free', text: '', media: null, bg: bg ?? (bgMedia ? BG : '#ffffff'), bgMedia, ...(bgFit && { bgFit }), objs: objs.slice(0, MOST.objs), notes: notes.slice(0, MOST.notes) };
     }
     const words = [title, ...shapes.map((x) => x.text), ...tables.flat(2).map((x) => x.text)].filter((x, n, list) => x && list.indexOf(x) === n);
     return { n: i + 1, title, words, links: linksIn(kid(slide.xml, 'cSld')), tables, shapes, draw, media: all(slide.xml, 'pic').length > 0 };
@@ -426,6 +428,12 @@ export async function readDeck(file, miss) {
   const slides = [];
   for (const [i, name] of paths.entries()) if (name && zip.has(name)) slides[i] = await load(name, i);
   return slides;
+}
+
+/** Whether a background picture is pulled to the slide's shape, rather than cut to it or repeated. */
+function isStretched(blipFill) {
+  const stretch = kid(blipFill, 'stretch');
+  return Boolean(stretch) && [kid(stretch, 'fillRect'), kid(blipFill, 'srcRect')].every((x) => ['l', 't', 'r', 'b'].every((side) => num(x, side) === 0));
 }
 
 /** A blend of colours as a picture, as backgrounds hold a colour or a picture. */

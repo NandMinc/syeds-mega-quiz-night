@@ -1,7 +1,7 @@
 // Slides from the advanced editor: things placed anywhere on a sheet of 1280 x 720. Used by the server, which checks every
 // field, and by the pages, which draw them (site/lib/free.js).
 //
-// free slide = { layout: 'free', text: '', media: null, bg, bgMedia, objs: [obj], notes }   (`notes` are for the host only)
+// free slide = { layout: 'free', text: '', media: null, bg, bgMedia, bgFit?, objs: [obj], notes }   (`notes` are for the host only)
 // obj        = { id, type, x, y, w, h, r, opacity, step, until?, shadow, lock, g, ...by type }   (comes in at the host's click `step`, goes at `until`)
 //   box        { shape, fill, stroke, sw, dash, paras, font, size, color, bold, italic, underline, align, valign, lead }
 //   line       { stroke, sw, dash, head }
@@ -111,6 +111,7 @@ export function cleanFree(slide, media) {
   return {
     layout: 'free', text: '', media: null,
     bg: Object.hasOwn(GRADIENTS, slide.bg ?? '') ? slide.bg : color(slide.bg, BG), bgMedia: media(slide.bgMedia, ['image']),
+    ...(slide.bgMedia && slide.bgFit === 'fill' && { bgFit: 'fill' }), // pulled to the slide's shape, not cut to it
     objs: slide.objs.map((o) => {
       if (!isObject(o) || !Object.hasOwn(TYPES, o.type)) throw wrong('A slide has something unknown on it.');
       if (typeof o.id !== 'string' || !/^[\w-]{1,16}$/.test(o.id) || ids.has(o.id)) throw wrong('A slide has two things with the same name.');

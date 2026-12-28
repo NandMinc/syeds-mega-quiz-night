@@ -1,5 +1,5 @@
 // Works out which slide of an imported quiz is what: a slide with links to many others is a board, and a question runs from the
-// slide a square leads to, to the one that leads back.
+// slide a square leads to, to the one that only leads back.
 import { LIMITS } from '/shared/board.js';
 
 export const LEAST = 5; // links that make a slide a board
@@ -9,19 +9,35 @@ const middle = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length 
 /** Whether a question asks for a picture, like “bring me a screenshot” or “paste it into the channel”. */
 export const wantsPicture = (words) => /\b(screen ?shots?|paste (it|them|your|a)|(send|bring|post|upload|show)( me| us| in)? (a|an|your|the) (\w+ )?(pic(ture)?|photo|image|selfie|drawing)s?)\b/i.test(words);
 /** Whether a question asks to sort things. */
-export const wantsOrder = (words) => /\b((sort|rank|order|arrange) (these|them|the|my|all|your)\b|(put|place|get) .{0,40}\bin (the )?(right |correct )?order)\b/i.test(words);
+export const wantsOrder = (words) => /\b((sort|rank|order|arrange|organi[sz]e) (these|them|the|my|all|your)\b|(put|place|get|sort|rank|arrange|organi[sz]e) .{0,40}\bin (the )?(right |correct )?order)\b/i.test(words);
 /** Whether a question asks to pick one, like “which of these”. */
 export const wantsChoice = (words) => /\bwhich (one )?of (these|the|them)\b|\b(pick|choose) (one|the right)\b/i.test(words);
+/** Whether there can be several right ones, which players can't tick. */
+export const wantsSeveral = (words) => /\b(all (of (these|them|the ones) )?that (apply|are|do|fit)|(select|pick|choose|tick) (all|several|two|three|[2-9])\b)/i.test(words);
 /** Whether a question asks where something is. */
 export const wantsSpot = (words) => /\b(hiding|hidden|find|where['’]?s|where (is|are)|and where|spot the|point (to|at)|click (on )?the)\b/i.test(words);
 export const tidy = (text) => text.replace(/\s+/g, ' ').trim();
 
-/** The board on a slide: { columns: [{ name, cells: [{ text, to } | null] }], last: a slide that stands apart, or -1 } */
+/** A small button that only leads to another slide, like “Show answer” or “Start”: in a game the host does that. */
+export const isWayOn = ({ text, w, h: tall }) => Boolean(text) && text.length <= 30 && w * tall < 1280 * 720 * 0.05;
+
+/** The board on a slide: { columns: [{ name, cells: [{ text, to } | null] }], last: a slide that stands apart, or -1, aside: slides other buttons lead to } */
 export function boardOn(slide) {
+  let last = -1;
+  let aside = [];
   let rows = slide.tables.find((t) => t.flat().filter((x) => x.to >= 0).length >= LEAST);
   if (!rows) {
-    const squares = slide.shapes.filter((x) => x.to >= 0 && x.text);
+    let squares = slide.shapes.filter((x) => x.to >= 0 && x.text);
     if (squares.length < LEAST) return null;
+    // Buttons without points under the ones with points, like "Final" and "Scores", aren't squares
+    const worth = squares.filter((x) => numberIn(x.text) !== null);
+    const under = Math.max(...worth.map((x) => x.y + x.h / 2));
+    const buttons = worth.length >= LEAST ? squares.filter((x) => numberIn(x.text) === null && x.y > under) : [];
+    if (buttons.length) {
+      squares = squares.filter((x) => !buttons.includes(x));
+      last = (buttons.find((x) => /final|last/i.test(x.text)) ?? (buttons.length === 1 ? buttons[0] : null))?.to ?? -1;
+      aside = buttons.map((x) => x.to).filter((x) => x !== last);
+    }
     const spread = (at, size) => { const step = middle(squares.map((x) => x[size])) / 2; const lines = []; for (const v of squares.map((x) => x[at] + x[size] / 2).sort((a, b) => a - b)) if (!lines.length || v - lines.at(-1) > step) lines.push(v); return lines; };
     const [xs, ys] = [spread('x', 'w'), spread('y', 'h')];
     const near = (list, v) => list.reduce((best, x, i) => (Math.abs(x - v) < Math.abs(list[best] - v) ? i : best), 0);
@@ -30,7 +46,6 @@ export function boardOn(slide) {
     for (const x of slide.shapes) { const c = near(xs, x.x + x.w / 2); if (x.to < 0 && x.text && x.y + x.h / 2 < ys[0] && x.w < 900 && !grid[0][c].text) grid[0][c] = x; }
     rows = grid;
   }
-  let last = -1;
   const links = (row) => row.filter((x) => x.to >= 0);
   const apart = rows.findLastIndex((row, r) => r > 1 && links(row).length === 1 && (/final|last/i.test(links(row)[0].text) || (r === rows.length - 1 && numberIn(links(row)[0].text) === null)));
   if (apart > 0) [last, rows] = [links(rows[apart])[0].to, rows.filter((_, r) => r !== apart)];
@@ -38,7 +53,7 @@ export function boardOn(slide) {
   const head = rows.slice(0, from).findLast((row) => row.some((x) => x.text)) ?? [];
   const body = rows.slice(from).filter((row) => links(row).length);
   const columns = Array.from({ length: Math.max(...body.map((r) => r.length)) }, (_, c) => ({ name: tidy(head[c]?.text ?? ''), cells: body.map((r) => (r[c]?.to >= 0 ? r[c] : null)) })).filter((x) => x.cells.some(Boolean));
-  return { columns, last };
+  return { columns, last, aside };
 }
 
 /** What every slide is for: { rounds, cover, intro, final, left } with slides' numbers in the list. */
@@ -47,15 +62,19 @@ export function sortDeck(slides) {
   const isFiller = (s) => { const texts = s.words.filter((x) => x !== s.title).map(tidy); return !s.media && (texts.length ? texts : [s.title]).every((x) => FILLER.test(x)); };
   const boards = new Map(slides.flatMap((s, i) => { const b = s && s.links.length >= LEAST ? boardOn(s) : null; return b ? [[i, b]] : []; }));
   const used = new Set(boards.keys());
-  const starts = new Set([...boards.values()].flatMap((b) => [b.last, ...b.columns.flatMap((c) => c.cells.map((x) => x?.to ?? -1))]).filter((x) => x >= 0));
+  const starts = new Set([...boards.values()].flatMap((b) => [b.last, ...b.aside, ...b.columns.flatMap((c) => c.cells.map((x) => x?.to ?? -1))]).filter((x) => x >= 0));
   function run(start) {
     const list = [];
-    for (let i = start; i < slides.length && !boards.has(i) && (i === start || !starts.has(i)); i++) {
-      if (used.has(i)) break;
-      if (!slides[i]) continue;
+    const ahead = []; // where buttons on its slides lead, like "Answer"
+    const free = (i) => i < slides.length && !boards.has(i) && !used.has(i) && (i === start || !starts.has(i));
+    for (let i = start; i !== undefined && free(i);) {
+      if (!slides[i]) { i++; continue; }
       used.add(i);
       if (!isFiller(slides[i]) || i === start) list.push(i);
-      if (slides[i].links.some((x) => boards.has(x))) break;
+      ahead.push(...slides[i].links);
+      // A button to the answer goes before one back to the board: many slides have both
+      const next = ahead.find((x) => slides[x] && free(x));
+      i = next ?? (slides[i].links.some((x) => boards.has(x) || starts.has(x)) ? undefined : i + 1);
     }
     return list;
   }
