@@ -426,6 +426,14 @@ describe('uploads', () => {
     assert.equal((await fetch(`${site}/media/${file}`)).status, 200); // still new
     await media.tidy(Date.now() + 25 * 3600_000);
     assert.deepEqual([(await fetch(`${site}/media/${file}`)).status, (await fetch(`${site}/media/${kept.file}`)).status], [404, 200]);
+    // Taken off the board now, an old picture still has a day, so undo can bring it back
+    board.rounds[0].categories[0].clues[0].question = { layout: 'text', text: '', media: null };
+    await call(`/api/boards/${id}`, { method: 'PUT', body: { board, version: version + 1 } });
+    await media.tidy(Date.now() + 26 * 3600_000);
+    await media.tidy(Date.now() + 49 * 3600_000);
+    assert.equal((await fetch(`${site}/media/${kept.file}`)).status, 200);
+    await media.tidy(Date.now() + 51 * 3600_000);
+    assert.equal((await fetch(`${site}/media/${kept.file}`)).status, 404);
   });
   it('are known by their contents', () => {
     const head = (text) => Buffer.concat([Buffer.from(text, 'latin1'), Buffer.alloc(60)]);

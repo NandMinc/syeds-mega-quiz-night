@@ -2,6 +2,7 @@
 import { emptyCategory, emptyClue, emptyFinal, emptyRound, emptySlide, emptyStep, FINAL_REPLIES, fitMedia, isEmptySlide, isPlayable, itemsOf, LAYOUTS, LIMITS, LISTS, mediaOf, NUMBERS, readFinal, readNumber, readYouTube, REPLIES, roundName, setSlides, slidesOf, slideWords, WAGERS } from '/shared/board.js';
 import { MOST } from '/shared/free.js';
 import { itemsFrom, optionsFrom } from '../lib/deck.js';
+import { makeHistory } from '../lib/history.js';
 import { sortable } from '../lib/order.js';
 import { api, ask, h, logo, paint, pickOne, themeSwitch, toast, tryTo } from '../lib/dom.js';
 import { fillSquare, isFree } from '../lib/paste.js';
@@ -27,7 +28,13 @@ export async function editor(app, id) {
   const savedToo = h('span.saved', { role: 'status' }, 'Saved'); // the same, in the advanced editor
   const say = (words) => { saved.textContent = words; savedToo.textContent = words; };
   let [timer, saving, dirty, stuck] = [null, false, false, false];
-  function changed() {
+  /** Returns whether anything is different. */
+  function changed(whole = false) {
+    const different = note(whole === true);
+    toSave();
+    return different;
+  }
+  function toSave() {
     dirty = true;
     if (stuck) return;
     say('Saving…');
@@ -55,6 +62,57 @@ export async function editor(app, id) {
   }
   addEventListener('beforeunload', (event) => { if (dirty || saving) { save(); event.preventDefault(); } });
 
+  // Undo and redo
+
+  const past = makeHistory(JSON.stringify(board), part);
+  const TYPED = 'textarea, input:not([type=checkbox], [type=radio], [type=color], [type=file])';
+  let offer = null; // the message with an Undo button, while that's still what it would undo
+  /** `whole` is a change that's a step by itself. Everything done to one question while it's open is one step too, and so is typing. */
+  function note(whole) {
+    const dialog = document.querySelector('dialog[open]');
+    const field = !whole && document.activeElement?.matches(TYPED) ? document.activeElement : null;
+    if (!past.note(JSON.stringify(board), part, dialog ? { key: keyOf(dialog, (dialog.dataset.at ?? '').split(' ').slice(0, 2).join(' ')), stays: true } : { key: field })) return false;
+    offer?.remove();
+    offer = null;
+    drawUndo();
+    return true;
+  }
+  const keys = new WeakMap();
+  /** The same key for the same question in the same dialog. */
+  function keyOf(dialog, name) {
+    if (!keys.has(dialog)) keys.set(dialog, {});
+    return keys.get(dialog)[name] ??= Symbol(name);
+  }
+  function travel(back) {
+    if (document.querySelector('dialog[open]')) return;
+    const to = back ? past.undo() : past.redo();
+    if (!to) return;
+    offer?.remove();
+    offer = null;
+    board = JSON.parse(to.text);
+    part = to.place;
+    round = board.rounds[part] ?? board.rounds[0];
+    title.value = board.title;
+    drawUndo();
+    draw();
+    toSave();
+  }
+  /** Says what happened, with a button to take it back. */
+  function offerUndo(words) { offer = toast([words, h('button', { type: 'button', onclick: () => travel(true) }, 'Undo')]); }
+  const arrow = (name, keys, path, back) => { const b = h('button.button.undo', { type: 'button', title: `${name} (${keys})`, 'aria-label': name, onclick: () => travel(back) }); b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`; return b; };
+  const undo = arrow('Undo', 'Ctrl+Z', 'M9 7 4 12l5 5M4 12h10a6 6 0 0 1 6 6', true);
+  const redo = arrow('Redo', 'Ctrl+Y', 'm15 7 5 5-5 5M20 12H10a6 6 0 0 0-6 6', false);
+  function drawUndo() { undo.disabled = !past.canUndo; redo.disabled = !past.canRedo; }
+  drawUndo();
+  addEventListener('keydown', (event) => {
+    const key = event.key.toLowerCase();
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || !['z', 'y'].includes(key) || event.defaultPrevented) return;
+    // A text box has its own, for what's typed in it
+    if (event.target.closest?.(TYPED) || document.querySelector('dialog[open]')) return;
+    event.preventDefault();
+    travel(key === 'z' && !event.shiftKey);
+  });
+
   // The board
 
   const title = h('input.title-input', { type: 'text', value: board.title, maxLength: LIMITS.title, 'aria-label': 'Board title', placeholder: 'Board title', oninput() { board.title = this.value; changed(); } });
@@ -75,7 +133,7 @@ export async function editor(app, id) {
   const host = h('button.button.primary', { onclick: tryTo(async () => { await saveNow(); location.href = `/host/${(await api('/api/games', { method: 'POST', body: { board: id } })).code}`; }) }, 'Host this board');
   const practice = h('button.button', { onclick: tryTo(async () => { await saveNow(); await openPractice(id); }) }, 'Preview board');
   app.replaceChildren(
-    h('header.bar.light', {}, logo(true), title, saved, themeSwitch(), practice, host),
+    h('header.bar.light', {}, logo(true), title, saved, h('div.undo-pair', {}, undo, redo), themeSwitch(), practice, host),
     h('main.editor', {}, flow, section));
 
   const rows = () => round.categories[0].clues.length;
@@ -111,6 +169,7 @@ export async function editor(app, id) {
     part = Math.max(0, part - 1);
     round = board.rounds[part];
     update();
+    offerUndo('Board removed.');
   }
   function moveBoard(by) { board.rounds.splice(part + by, 0, ...board.rounds.splice(part, 1)); part += by; update(); }
   let minis = [];
@@ -197,6 +256,7 @@ export async function editor(app, id) {
     final: finalPart,
   };
   function draw() {
+    past.open(part);
     drawFlow();
     for (const made of minis) made.destroy();
     minis = [];
@@ -212,6 +272,7 @@ export async function editor(app, id) {
     const media = await send(file);
     if (!media) return;
     if (media.kind !== 'image') throw new Error('That isn’t a picture.');
+    if (!board.rounds.some((x) => x.categories.includes(category))) throw new Error('The board changed in the meantime. Add the picture again.');
     category.file = media.file;
     update();
   });
@@ -248,14 +309,14 @@ export async function editor(app, id) {
       h('button.button', { onclick: async () => { const from = await pickOne('Add questions', [{ value: 'board', name: 'From another board', about: 'Whole categories, or single questions' }, { value: 'list', name: 'From a list', about: 'Paste cells from a spreadsheet, or type them' }], 'They go in empty squares. Nothing you’ve written is replaced.'); if (from) (from === 'board' ? fromBoard : fromList)({ id, now: board, round, done: update }); } }, 'Add questions'),
       ...(board.rounds.length > 1 ? [part > 0 && h('button.button', { onclick: () => moveBoard(-1) }, 'Play earlier'), part < board.rounds.length - 1 && h('button.button', { onclick: () => moveBoard(1) }, 'Play later'), h('button.button', { onclick: removeBoard }, 'Remove board')] : [])].filter(Boolean));
   }
-  const update = () => { draw(); changed(); };
+  const update = () => { const different = changed(true); draw(); return different; };
   /** Two squares, each as its `data-at`, trade questions. */
   function swap(from, to) {
     const [a, b] = [from, to].map((at) => { const [c, r] = at.split(' ').map(Number); return { c, r }; });
     const titles = swapClues(round.categories, a, b);
-    update();
+    const different = update(); // not if both were empty
     grid.querySelector(`[data-at="${to}"]`)?.focus({ preventScroll: true });
-    if (titles.length) toast(`Swapped. The title now says ${titles.slice(0, 2).map((x) => `“${x.length > 60 ? `${x.slice(0, 60)}…` : x}”`).join(' and ')}.`);
+    if (different) offerUndo(!titles.length ? 'Swapped.' : `Swapped. The title now says ${titles.slice(0, 2).map((x) => `“${x.length > 60 ? `${x.slice(0, 60)}…` : x}”`).join(' and ')}.`);
   }
   function nudge(event, c, r) {
     const [dc, dr] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key] ?? [];
@@ -280,12 +341,14 @@ export async function editor(app, id) {
     if (n && !await ask('Remove this category?', { text: `Its ${n === 1 ? 'question goes' : `${n} questions go`} with it.`, yes: 'Remove', danger: true })) return;
     round.categories.splice(c, 1);
     update();
+    offerUndo('Category removed.');
   }
   async function removeRow() {
     const n = written(round.categories.map((c) => c.clues.at(-1)));
     if (n && !await ask('Remove the last row?', { text: `${n === 1 ? 'A question goes' : `${n} questions go`} with it.`, yes: 'Remove', danger: true })) return;
     for (const c of round.categories) c.clues.pop();
     update();
+    offerUndo('Row removed.');
   }
   async function setPoints() {
     const step = await ask('Points for the first row', { text: 'Each row below is worth that much more. 100 gives 100, 200, 300 and so on.', yes: 'Set points', input: { type: 'number', min: 1, max: LIMITS.value / LIMITS.rows, value: round.categories[0].clues[0].value || 100 } });
