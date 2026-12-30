@@ -77,10 +77,13 @@ function toFree(slide) {
   const look = n <= 40 ? { ...TITLE, size: 102 } : n <= 110 ? { size: 66 } : n <= 240 ? { size: 48 } : { size: 34, align: 'left' };
   const paras = parasOf(text);
   if (layout === 'text' || !media) return sheetOf(box(50, 30, 1180, 660, { ...look, paras }));
-  const place = !text ? [50, 30, 1180, 660] : layout === 'split' ? [665, 30, 565, 660] : [50, 30, 1180, 540];
+  const size = layout === 'stack' ? (n <= 40 ? 77 : n <= 110 ? 51 : n <= 240 ? 38 : 28) : Math.min(77, look.size); // beside or below a picture
+  // Below one, the text gets the height it needs, up to half the slide
+  const tall = layout === 'stack' ? Math.min(330, Math.round(text.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length * size * .5 / 1180)), 0) * size * 1.25) + 20) : 110;
+  const place = !text ? [50, 30, 1180, 660] : layout === 'split' ? [665, 30, 565, 660] : [50, 30, 1180, 650 - tall];
   const thing = media.kind === 'image' ? image(...place, { fit: 'contain', media }) : media.kind === 'audio' || media.sound ? sound(...(text ? [500, 120, 280, 280] : [490, 210, 300, 300]), media) : film(...place, media);
   if (media.wait) { delete (thing.media = { ...media }).wait; thing.play = 1; }
-  return clone(sheetOf(...(text ? [layout === 'split' ? box(50, 30, 565, 660, { ...look, size: Math.min(77, look.size), paras }) : box(50, 580, 1180, 110, { size: 46, paras })] : []), thing));
+  return clone(sheetOf(...(text ? [layout === 'split' ? box(50, 30, 565, 660, { ...look, size, paras }) : box(50, 690 - tall, 1180, tall, { ...(layout === 'stack' ? { ...look, size } : { size: 46 }), paras })] : []), thing));
 }
 
 let clip = []; // copied things, also from one question to another

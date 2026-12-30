@@ -17,6 +17,7 @@ Friends make Jeopardy-style boards and play them together from different places,
 - A buzz pauses them for everyone. A wrong answer plays on.
 
 ## Two editors
+- Simple layouts are in `LAYOUTS` (`shared/board.js`). `image` has a small caption; `split` (beside) and `stack` (above) keep the text big.
 - The simple editor is the default. **Advanced** opens the other one (`site/pages/advanced.js`), for slides that need more. It only
   changes slides that were really edited there, so looking around leaves a simple slide simple.
 - An advanced slide has `layout: 'free'` and a list of things on a sheet of 1280 x 720 (`shared/free.js` has the whole shape).
