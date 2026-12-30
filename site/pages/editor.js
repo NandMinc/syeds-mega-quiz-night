@@ -11,7 +11,7 @@ import { makeSheet } from '../lib/free.js';
 import { makeSlide } from '../lib/slide.js';
 import { categoryLook } from '../lib/stage.js';
 import { swapClues, swappable } from '../lib/swap.js';
-import { ACCEPT, fromLink, upload as send } from '../lib/upload.js';
+import { ACCEPT, copiedPicture, fromLink, upload as send } from '../lib/upload.js';
 import { fromBoard, fromList } from './borrow.js';
 import { drawKit } from './kit.js';
 import { openPractice } from './practice.js';
@@ -528,9 +528,27 @@ export async function editor(app, id) {
         const what = picks ? 'option' : 'thing';
         const list = h('ol.order.edit-order', {}, clue.items.map((item, i) => {
           const name = item.name || `${what} ${i + 1}`;
-          const picker = h('input', { type: 'file', accept: ACCEPT.image, hidden: true, onchange: tryTo(async (event) => { const [file] = event.target.files; if (!file) return; const media = await send(file); if (media?.kind !== 'image') throw new Error('That isn’t a picture.'); item.file = media.file; changed(); if (stillHere()) build(); }) });
-          return h('li', { 'data-at': i }, h('button.grip', { type: 'button', tabIndex: -1, 'aria-label': `Drag ${name}` }, '⠿'),
-            item.file ? h('button.item-picture', { type: 'button', title: 'Take the picture off', 'aria-label': `Take the picture off ${name}`, onclick() { item.file = null; again(); } }, h('img', { src: `/media/${item.file}`, alt: '', draggable: false })) : h('button.item-picture', { type: 'button', title: 'Add a picture', 'aria-label': `Add a picture to ${name}`, onclick: () => picker.click() }, '+'), picker,
+          const picker = h('input', { type: 'file', accept: ACCEPT.image, hidden: true, onchange(event) { const [file] = event.target.files; if (file) take(file); } });
+          const paste = h('button.item-paste', { type: 'button', title: 'Paste a copied picture', 'aria-label': `Paste a picture for ${name}`, onclick: () => take(copiedPicture()) }, 'Paste');
+          /** Uploads a picture, or one that's still being read, for this item. */
+          const take = async (file) => {
+            paste.disabled = true;
+            try {
+              const media = await send(await file);
+              if (media?.kind !== 'image') throw new Error('That isn’t a picture.');
+              item.file = media.file;
+              if (!stillHere()) return void changed();
+              again();
+              dialog.querySelectorAll('.item-paste')[clue.items.indexOf(item)]?.focus({ preventScroll: true });
+            } catch (error) { toast(error.message, true); } finally { paste.disabled = false; }
+          };
+          const onpaste = (event) => { // Ctrl+V in the row. Words from a document can come with a picture of them, so words go first
+            event.stopPropagation();
+            const file = [...event.clipboardData.files].find((x) => x.type.startsWith('image/'));
+            if (file && !event.clipboardData.getData('text/plain')) { event.preventDefault(); take(file); }
+          };
+          return h('li', { 'data-at': i, onpaste }, h('button.grip', { type: 'button', tabIndex: -1, 'aria-label': `Drag ${name}` }, '⠿'),
+            h('div.item-media', {}, item.file ? h('button.item-picture', { type: 'button', title: 'Take the picture off', 'aria-label': `Take the picture off ${name}`, onclick() { item.file = null; again(); } }, h('img', { src: `/media/${item.file}`, alt: '', draggable: false })) : h('button.item-picture', { type: 'button', title: 'Add a picture', 'aria-label': `Add a picture to ${name}`, onclick: () => picker.click() }, '+'), picker, paste),
             h('input', { type: 'text', value: item.name, maxLength: picks ? LIMITS.option : LIMITS.item, placeholder: item.file ? 'Name (optional)' : 'Name', 'aria-label': `Name of ${what} ${i + 1}`, oninput() { item.name = this.value; changed(); } }),
             picks && h('label.tick', { title: 'The right answer' }, h('input', { type: 'checkbox', checked: item.right === true, 'aria-label': `${name} is right`, onchange() { if (this.checked) item.right = true; else delete item.right; again(); } }), 'Right'),
             h('div.nudge', {}, h('button', { type: 'button', disabled: i === 0, 'aria-label': `Move ${name} up`, onclick() { clue.items.splice(i - 1, 0, ...clue.items.splice(i, 1)); again(i - 1, '↑'); } }, '↑'), h('button', { type: 'button', disabled: i === clue.items.length - 1, 'aria-label': `Move ${name} down`, onclick() { clue.items.splice(i + 1, 0, ...clue.items.splice(i, 1)); again(i + 1, '↓'); } }, '↓'), h('button', { type: 'button', 'aria-label': `Remove ${name}`, onclick() { clue.items.splice(i, 1); again(); } }, '×')));
