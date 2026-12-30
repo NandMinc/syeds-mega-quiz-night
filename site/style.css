@@ -176,6 +176,8 @@ dialog { border: 0; border-radius: var(--round-l); padding: 0; color: var(--text
 .free-box { display: flex; flex-direction: column; justify-content: center; } .free-box[data-place=top] { justify-content: flex-start; } .free-box[data-place=bottom] { justify-content: flex-end; }
 .free-words { position: relative; padding: calc(8 * var(--u)) calc(16 * var(--u)); white-space: pre-wrap; overflow-wrap: anywhere; outline: none; }
 .free-line[data-list] { position: relative; padding-left: 1.2em; text-align: left; } .free-line[data-list]::before { content: '•'; position: absolute; left: .35em; }
+.free-line[data-align=left] { text-align: left; } .free-line[data-align=center] { text-align: center; } .free-line[data-align=right] { text-align: right; } .free-line[data-align=justify] { text-align: justify; }
+.free-line[data-list]:is([data-align=center], [data-align=right]) { padding-left: 0; } .free-line[data-list]:is([data-align=center], [data-align=right])::before { position: static; margin-right: .5em; }
 .free-frame { width: 100%; height: 100%; overflow: hidden; } .free-frame img { display: block; width: 100%; height: 100%; }
 .free-table { display: grid; height: 100%; border: calc(2 * var(--u)) solid var(--rule); } .free-cell { display: grid; align-content: center; padding: calc(4 * var(--u)) calc(14 * var(--u)); border: calc(1 * var(--u)) solid var(--rule); line-height: 1.2; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; }
 .free .slide-media { height: 100%; container-type: size; } .free-audio .record { height: 70cqh; gap: 4cqw; } .free-audio .record span { width: 8cqw; }

@@ -1,7 +1,7 @@
 // The advanced editor: things anywhere on a slide, and several slides per question. The simple one (editor.js) opens it.
 // It works on a copy of the clue's slides, and writes it back after each change. A simple slide that isn't changed stays simple.
 import { emptySlide, fitMedia, setSlides, slidesOf } from '/shared/board.js';
-import { atStep, BG, FONTS, GRADIENTS, MOST, parasOf, SHAPES, SHEET, stepsOf, wordsOf } from '/shared/free.js';
+import { atStep, BG, FONTS, GRADIENTS, MOST, parasOf, SHAPES, SHEET, stepsOf, usualAlign, wordsOf } from '/shared/free.js';
 import { ask, h, paint, toast } from '../lib/dom.js';
 import { drawWords, makeSheet } from '../lib/free.js';
 import { makeSlide } from '../lib/slide.js';
@@ -9,18 +9,21 @@ import { ACCEPT, fromLink, upload } from '../lib/upload.js';
 import { between, numberLines, readWords, restyle, selectWords, splice, stillTogether, withAbove } from '../lib/words.js';
 
 const { w: W, h: H } = SHEET;
-const SIZES = [18, 24, 28, 32, 40, 48, 56, 64, 80, 96, 120, 160];
+const SIZES = [12, 14, 18, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 120, 160];
 const COLORS = ['#ffffff', '#bdb3dc', '#655b82', '#1b1430', '#2a2147', '#000000', '#ffc233', '#ff8a6b', '#f0324b', '#ff9ac0', '#dd97ff', '#9dadff', '#5cc8ff', '#48d9ac', '#34c77b', '#a5dc55'];
 const THEMES = [
   { name: 'Quiz night', bg: BG, color: '#ffffff', head: 'title', body: 'text' }, { name: 'Paper', bg: '#f3f0fb', color: '#1b1430', head: 'title', body: 'text' },
   { name: 'Gold', bg: '#ffc233', color: '#1b1430', head: 'title', body: 'text' }, { name: 'Ocean', bg: 'ocean', color: '#ffffff', head: 'plain', body: 'plain' },
   { name: 'Sunset', bg: 'sunset', color: '#ffffff', head: 'title', body: 'plain' }, { name: 'Classic', bg: '#ffffff', color: '#1b1430', head: 'serif', body: 'serif' },
 ];
+const ALIGN = { left: ['Align left', 'Ctrl+Shift+L'], center: ['Centre', 'Ctrl+Shift+E'], right: ['Align right', 'Ctrl+Shift+R'], justify: ['Justify', 'Ctrl+Shift+J'] };
+const PLACES = { top: 'Top', middle: 'Middle', bottom: 'Bottom' };
 const ICONS = {
   undo: 'M9 7 4 12l5 5M4 12h10a6 6 0 0 1 6 6', redo: 'm15 7 5 5-5 5M20 12H10a6 6 0 0 0-6 6', text: 'M5 6V4h14v2M12 4v16M9 20h6',
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9h.01', shape: 'M4 4h10v10H4zM20 15a5 5 0 1 1-10 0 5 5 0 0 1 10 0', line: 'M5 19 19 5M12 5h7v7',
   video: 'M4 6h11v12H4zM15 11l5-3v8l-5-3', sound: 'M9 18V6l10-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M19 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0',
-  table: 'M4 5h16v14H4zM4 10h16M4 14.5h16M10 5v14', left: 'M4 6h16M4 10h10M4 14h16M4 18h10', center: 'M4 6h16M7 10h10M4 14h16M7 18h10', right: 'M4 6h16M10 10h10M4 14h16M10 18h10',
+  table: 'M4 5h16v14H4zM4 10h16M4 14.5h16M10 5v14', left: 'M4 6h16M4 10h10M4 14h16M4 18h10', center: 'M4 6h16M7 10h10M4 14h16M7 18h10', right: 'M4 6h16M10 10h10M4 14h16M10 18h10', justify: 'M4 6h16M4 10h16M4 14h16M4 18h16',
+  top: 'M4 4h16M12 20V9M8 13l4-4 4 4', middle: 'M4 12h16M12 2v6M9 5l3 3 3-3M12 22v-6M9 19l3-3 3 3', bottom: 'M4 20h16M12 4v11M8 11l4 4 4-4', spacing: 'M11 6h9M11 12h9M11 18h9M5 5v14M2.5 7.5 5 5l2.5 2.5M2.5 16.5 5 19l2.5-2.5', plain: 'M7 5h12M13 5l-3 14M4 4l16 16',
   bin: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', layers: 'm12 4 8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4',
   layout: 'M4 5h16v14H4zM4 10h16M12 10v9', fill: 'M5 12 12 5l7 7-7 7zM12 5V2', align: 'M4 4v16M8 7h12v4H8zM8 14h7v4H8z', list: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
   brush: 'M5 4h12v5H5zM17 6h3v6h-8v3M10.5 15h3v6h-3z', theme: 'M12 3a9 9 0 1 0 0 18c2 0 1-3 2-4s7 1 7-5a9 9 0 0 0-9-9M8 10h.01M12 7h.01M16 10h.01',
@@ -376,6 +379,7 @@ export async function openAdvanced({ clue, side: startSide, n: startAt = 0, only
     pause = setTimeout(() => { if (editing) commit(); }, 900); // each pause in typing is a step to undo
   }
   function endEdit() {
+    if (inSize()) document.activeElement.blur(); // a size that was typed is for the words picked now
     clearTimeout(pause);
     if (!editing) return;
     readBack();
@@ -419,8 +423,10 @@ export async function openAdvanced({ clue, side: startSide, n: startAt = 0, only
     const [a, b] = readWords(words, [{ node: r.startContainer, offset: r.startOffset }, { node: r.endContainer, offset: r.endOffset }]).at;
     picked = { a, b };
   }
+  const inSize = () => Boolean(document.activeElement?.matches('.adv-size'));
   const partial = () => Boolean(editing && picked && wordsEl() && (picked.a.p !== picked.b.p || picked.a.c !== picked.b.c));
-  listen(document, 'selectionchange', () => { if (!editing) return; const was = partial(); where(); if (was || partial()) later(drawBar); });
+  listen(document, 'selectionchange', (e) => { if (!editing || inSize() || e.target !== document) return; // a field's own selection comes by here too
+    const [was, line] = [partial(), picked?.a.p]; where(); if (was || partial() || line !== picked?.a.p) later(drawBar); });
   listen(stage, 'beforeinput', (e) => {
     const o = find(editing);
     if (!o) return;
@@ -475,18 +481,55 @@ export async function openAdvanced({ clue, side: startSide, n: startAt = 0, only
     const o = textish()[0];
     return (partial() ? between(o.paras, picked.a, picked.b)[0]?.[RUN[k]] : undefined) ?? o[k];
   }
+  const boxes = () => chosen().filter((o) => o.type === 'box');
+  /** New lines for a box, with the cursor where it was if it's being written in. */
+  function put(o, paras) { if (o.id === editing) rewrite(paras, picked?.a ?? { p: 0, c: 0 }, picked?.b); else o.paras = paras; }
+  /** Changes the runs of the selected words, or else of every chosen box. */
+  function eachRun(work) {
+    const some = partial() && picked;
+    for (const o of some ? [find(editing)] : boxes()) put(o, restyle(o.paras, some ? some.a : { p: 0, c: 0 }, some ? some.b : { p: o.paras.length - 1, c: Infinity }, (r) => work(r, o)));
+  }
+  /** The size of the chosen text, or null if there are several. */
+  function sizeNow() {
+    const runs = partial() ? between(find(editing).paras, picked.a, picked.b).map((r) => r.size ?? find(editing).size)
+      : textish().flatMap((o) => { const own = (o.paras ?? []).flatMap((p) => p.runs.map((r) => r.size ?? o.size)); return own.length ? own : [o.size]; });
+    return new Set(runs).size === 1 ? runs[0] : null;
+  }
+  /** Bigger or smaller, each size by as much. */
+  function resizeText(by) {
+    const to = (n) => clamp(Math.round(n + by), 8, 300);
+    if (partial()) eachRun((r, o) => { const n = to(r.size ?? o.size); return { size: n === o.size ? undefined : n }; });
+    else {
+      if (editing && find(editing).type === 'table') endEdit();
+      for (const o of textish()) o.size = to(o.size);
+      eachRun((r) => (r.size ? { size: to(r.size) } : {}));
+    }
+    commit();
+  }
+  /** Aligns the lines the cursor or selection is in, or else all of what's chosen. */
+  function alignText(how) {
+    for (const o of boxes()) {
+      const some = o.id === editing && picked && (picked.a.p > 0 || picked.b.p < o.paras.length - 1);
+      if (!some) o.align = how;
+      put(o, o.paras.map((p, i) => {
+        if (some && (i < picked.a.p || i > picked.b.p)) return p;
+        const { align: _, ...line } = p;
+        return how === usualAlign(o, p) ? line : { ...line, align: how };
+      }));
+    }
+    commit();
+  }
+  function alignNow(o) { const p = o.paras[o.id === editing && picked ? picked.a.p : 0]; return p ? p.align ?? usualAlign(o, p) : o.align; }
   const toggle = (k) => { if (textish()[0]?.type === 'box') style({ [k]: !lookNow(k) }); };
+  const struck = () => Boolean((partial() ? between(find(editing).paras, picked.a, picked.b) : boxes()[0]?.paras.flatMap((p) => p.runs) ?? [])[0]?.s);
   function strike() {
-    if (!partial()) return toast('Pick some words first.');
-    const { a, b } = picked;
-    const on = between(find(editing).paras, a, b)[0]?.s;
-    rewrite(restyle(find(editing).paras, a, b, () => ({ s: on ? undefined : true })), a, b);
+    const on = struck();
+    eachRun(() => ({ s: on ? undefined : true }));
     commit();
   }
   function plain() {
-    if (!partial()) return toast('Pick some words first.');
-    const { a, b } = picked;
-    rewrite(restyle(find(editing).paras, a, b, () => ({ b: undefined, i: undefined, u: undefined, s: undefined, size: undefined, color: undefined, font: undefined })), a, b);
+    if (!partial()) for (const o of boxes()) Object.assign(o, { bold: false, italic: false, underline: false });
+    eachRun(() => ({ b: undefined, i: undefined, u: undefined, s: undefined, size: undefined, color: undefined, font: undefined }));
     commit();
   }
   function bullets() {
@@ -710,11 +753,13 @@ export async function openAdvanced({ clue, side: startSide, n: startAt = 0, only
   const swatch = (color, on, act, label = color) => h('button', { style: `background:${GRADIENTS[color] ?? color}`, title: label, 'aria-label': label, class: on ? 'on' : '', onclick() { act(color); closePop(); } });
   const palette = (now, act, none) => h('div.adv-palette', {}, h('div.adv-swatches', {}, COLORS.map((c) => swatch(c, c === now, act))),
     h('label', {}, 'Other colour', h('input', { type: 'color', value: /^#[0-9a-f]{6}$/i.test(now ?? '') ? now : '#ffc233', onchange() { act(this.value); closePop(); } })), none && h('button.button', { onclick() { act(null); closePop(); } }, none));
-  function colorTool(label, now, act, { i, none } = {}) {
-    const b = drop(label, () => palette(now, act, none), i ? { i } : { text: 'A' });
+  function colorTool(label, now, act, { i, none, off } = {}) {
+    const b = drop(label, () => palette(now, act, none), i ? { i, off } : { text: 'A', off });
     b.append(h('i.adv-ink', { style: `background:${now ?? 'transparent'}` }));
     return b;
   }
+  const zoomTo = (z) => { zoom = z; fit(); drawBar(); };
+  const zoomItems = () => [['Fit to window', () => zoomTo(0), { on: !zoom }], ...[0.5, 1, 1.5, 2].map((z) => [`${z * 100}%`, () => zoomTo(z), { on: zoom === z }])];
   const setBack = (bg) => { Object.assign(slide(), { bg, bgMedia: null }); commit(); };
   const backMenu = () => h('div', {}, palette(slide().bg, setBack), h('div.adv-swatches.wide', {}, Object.keys(GRADIENTS).map((g) => swatch(g, slide().bg === g, setBack, `Colour blend: ${g}`))), h('button.button', { onclick() { closePop(); backPicture(); } }, 'Use a picture'));
   const layoutMenu = () => h('div.adv-layouts', {}, Object.entries(LAYOUTS).map(([k, [name, make]]) => h('button', { onclick() { closePop(); useLayout(k); } },
@@ -739,9 +784,9 @@ export async function openAdvanced({ clue, side: startSide, n: startAt = 0, only
   const thingItems = () => { const off = !sel.length; return [['Cut', cutThings, { key: 'Ctrl+X', off }], ['Copy', copyThings, { key: 'Ctrl+C', off }], ['Paste', () => paste(), { key: 'Ctrl+V', off: !clip.length }], ['Duplicate', duplicate, { key: 'Ctrl+D', off }], ['Delete', remove, { key: 'Delete', off }]]; };
   const MENUS = {
     Edit: () => [['Undo', undo, { key: 'Ctrl+Z', off: !undos.length }], ['Redo', redo, { key: 'Ctrl+Y', off: !redos.length }], null, ...thingItems(), null, ['Select everything', all, { key: 'Ctrl+A' }]],
-    View: () => [['Fit to window', () => { zoom = 0; fit(); }, { on: !zoom }], ...[0.5, 1, 1.5, 2].map((z) => [`${z * 100}%`, () => { zoom = z; fit(); }, { on: zoom === z }]), null, ['Grid', () => { gridOn = !gridOn; gridlines.hidden = !gridOn; }, { on: gridOn }], ['Snap to guides', () => { snapping = !snapping; }, { on: snapping }], null, ['Show as players see it', () => show()]],
+    View: () => [...zoomItems(), null, ['Grid', () => { gridOn = !gridOn; gridlines.hidden = !gridOn; }, { on: gridOn }], ['Snap to guides', () => { snapping = !snapping; }, { on: snapping }], null, ['Show as players see it', () => show()]],
     Insert: () => [['Text', addText, { icon: 'text' }], ['Picture', () => addFile('image'), { icon: 'image' }], ...videoItems(), ...soundItems(), ['Table', addTable, { icon: 'table' }], null, ...shapeItems(), null, ...lineItems()],
-    Format: () => { const off = textish()[0]?.type !== 'box'; return [['Bold', () => toggle('bold'), { key: 'Ctrl+B', off }], ['Italic', () => toggle('italic'), { key: 'Ctrl+I', off }], ['Underline', () => toggle('underline'), { key: 'Ctrl+U', off }], ['Strikethrough', strike, { off }], null, ['Copy the look', startBrush, { off: sel.length !== 1 }], ['Clear the look of picked words', plain, { off }]]; },
+    Format: () => { const off = textish()[0]?.type !== 'box'; return [['Bold', () => toggle('bold'), { key: 'Ctrl+B', off }], ['Italic', () => toggle('italic'), { key: 'Ctrl+I', off }], ['Underline', () => toggle('underline'), { key: 'Ctrl+U', off }], ['Strikethrough', strike, { off }], null, ...Object.entries(ALIGN).map(([a, [name, key]]) => [name, () => alignText(a), { key, off, icon: a, on: !off && alignNow(textish()[0]) === a }]), null, ['Copy the look', startBrush, { off: sel.length !== 1 }], ['Clear formatting', plain, { key: 'Ctrl+\\', off }]]; },
     Arrange: arrangeItems,
   };
   menus.append(...Object.entries(MENUS).map(([name, items]) => { const b = h('button', { role: 'menuitem', 'aria-haspopup': 'true', onclick: () => openPop(b, list(items())), onpointerenter() { if (pop?.from && menus.contains(pop.from) && pop.from !== b) openPop(b, list(items())); } }, name); return b; }), h('span.hint', {}, 'Right-click anything for more'));
@@ -753,46 +798,59 @@ export async function openAdvanced({ clue, side: startSide, n: startAt = 0, only
     openPop(null, list(id ? [...thingItems(), null, ...arrangeItems()] : [['Paste', () => paste(), { off: !clip.length }], ['Select everything', all]]), { x: e.clientX, y: e.clientY });
   });
 
+  /** A size to type or pick. Leaving the field sets it. */
+  function sizeField(off) {
+    const now = off ? null : sizeNow();
+    const back = () => { desk.focus({ preventScroll: true }); if (!editing) return; if (!wordsEl()) return endEdit(); wordsEl().focus({ preventScroll: true }); if (picked) selectWords(wordsEl(), picked.a, picked.b); };
+    const field = h('input.adv-size', { type: 'text', inputMode: 'numeric', maxLength: 3, value: now ?? '', placeholder: off ? '' : '–', disabled: off, title: 'Text size', 'aria-label': 'Text size', autocomplete: 'off',
+      onfocus() { this.select(); },
+      onclick() { if (pop?.from === this) return; openPop(this, list(SIZES.map((n) => [String(n), () => style({ size: n }), { on: now === n }]))); pop.el.classList.add('narrow'); },
+      oninput: closePop,
+      onchange() { const n = Math.round(Number(this.value)); if (n > 0) style({ size: clamp(n, 8, 300) }); else this.value = now ?? ''; },
+      onblur: () => later(drawBar),
+      onkeydown(e) { if (e.key !== 'Enter' && e.key !== 'Escape') return; e.preventDefault(); e.stopPropagation(); if (e.key === 'Escape') this.value = now ?? ''; closePop(); back(); } });
+    return field;
+  }
+
   let tallest = 0;
   listen(window, 'resize', () => { tallest = 0; bar.style.minHeight = ''; closePop(); });
   function drawBar() {
+    if (inSize()) return; // drawn when the field is left
     const things = chosen();
     const one = things.length === 1 ? things[0] : null;
     const t = textish()[0];
     const isBox = t?.type === 'box';
     const [first] = things;
-    const size = t && lookNow('size');
-    const sizeTo = (n) => style({ size: clamp(Math.round(n), 8, 300) });
+    const none = !things.length;
     const pictures = things.filter((o) => o.type === 'image' && o.media);
     const filled = things.find((o) => o.type === 'box' || o.type === 'table');
     const row = (work) => () => { endEdit(); work(find(one.id).cells); commit(); };
-    const groups = [
-      [tool('Undo', undo, { i: 'undo', off: !undos.length, key: 'Ctrl+Z' }), tool('Redo', redo, { i: 'redo', off: !redos.length, key: 'Ctrl+Y' }), tool('Copy the look', startBrush, { i: 'brush', off: !one })],
+    const fonts = drop('Font', () => list(Object.entries(FONTS).map(([k, { name, css }]) => [name, () => style({ font: k }), { on: lookNow('font') === k, style: `font-family:${css}` }])), { text: t ? FONTS[lookNow('font')].name : 'Font', off: !t });
+    fonts.classList.add('adv-font');
+    const lined = things.some((o) => 'stroke' in o);
+    const rows = [[
+      [tool('Undo', undo, { i: 'undo', off: !undos.length, key: 'Ctrl+Z' }), tool('Redo', redo, { i: 'redo', off: !redos.length, key: 'Ctrl+Y' }), tool('Copy the look', startBrush, { i: 'brush', off: !one }), drop('Zoom', () => list(zoomItems()), { text: zoom ? `${zoom * 100}%` : 'Fit' })],
       [tool('Add text', addText, { i: 'text', text: 'Text' }), tool('Add a picture', () => addFile('image'), { i: 'image', text: 'Picture' }), drop('Add a shape', () => list(shapeItems()), { i: 'shape', text: 'Shape' }), drop('Add a line', () => list(lineItems()), { i: 'line' }), drop('Add a video', () => list(videoItems()), { i: 'video' }), drop('Add a sound', () => list(soundItems()), { i: 'sound' }), tool('Add a table', addTable, { i: 'table' })],
       [drop('Layout', layoutMenu, { i: 'layout', text: 'Layout' }), drop('Theme', themeMenu, { i: 'theme', text: 'Theme' }), drop('Background', backMenu, { i: 'fill', text: 'Background' })],
-      t && [
-        drop('Font', () => list(Object.entries(FONTS).map(([k, { name, css }]) => [name, () => style({ font: k }), { on: lookNow('font') === k, style: `font-family:${css}` }])), { text: FONTS[lookNow('font')].name }),
-        tool('Smaller text', () => sizeTo(size - 4), { text: '−' }), drop('Text size', () => list(SIZES.map((n) => [String(n), () => sizeTo(n), { on: size === n }])), { text: String(size) }), tool('Bigger text', () => sizeTo(size + 4), { text: '+' }),
-        isBox && [['bold', 'B'], ['italic', 'I'], ['underline', 'U']].map(([k, letter]) => tool(k[0].toUpperCase() + k.slice(1), () => toggle(k), { text: letter, on: lookNow(k), key: `Ctrl+${letter}` })),
-        colorTool('Text colour', lookNow('color'), (c) => style({ color: c })),
-        isBox && ['left', 'center', 'right'].map((a) => tool({ left: 'Align left', center: 'Centre', right: 'Align right' }[a], () => style({ align: a }), { i: a, on: t.align === a })),
-        isBox && [tool('Bullets', bullets, { i: 'list', on: t.paras.some((p) => p.list) }), drop('Spacing', () => list([...[['Tight', 1], ['Normal', 1.15], ['Loose', 1.5], ['Double', 2]].map(([n, v]) => [`Lines: ${n.toLowerCase()}`, () => style({ lead: v }), { on: t.lead === v }]), null, ...['top', 'middle', 'bottom'].map((v) => [`Place at the ${v}`, () => style({ valign: v }), { on: t.valign === v }])]), { text: 'Spacing' })],
-      ],
-      things.some((o) => 'stroke' in o) && [
-        filled && colorTool('Fill colour', filled.fill, (c) => change({ fill: c }, (o) => o.type === 'box' || o.type === 'table'), { i: 'fill', none: 'No fill' }),
-        colorTool('Line colour', first.stroke, (c) => change({ stroke: c }, (o) => 'stroke' in o && (c || o.type === 'box' || o.type === 'image')), { i: 'line', none: 'No line' }),
-        drop('Line style', () => list([...[2, 4, 8, 12, 20].map((n) => [`${n} thick`, () => change({ sw: n }, (o) => 'sw' in o), { on: first.sw === n }]), null, ['Solid', () => change({ dash: false }, (o) => o.type === 'box' || o.type === 'line')], ['Dashed', () => change({ dash: true }, (o) => o.type === 'box' || o.type === 'line')]]), { text: 'Line' }),
-      ],
+      [drop('Order', () => list(orderItems()), { i: 'layers', off: none }), drop('Line up', () => list(alignItems()), { i: 'align', off: none }), tool('Duplicate', duplicate, { i: 'copy', key: 'Ctrl+D', off: none }), tool('Delete', remove, { i: 'bin', key: 'Delete', off: none }),
+        things.length > 1 && (first.g && things.every((o) => o.g === first.g) ? tool('Ungroup', ungroup, { text: 'Ungroup' }) : tool('Group', group, { text: 'Group', key: 'Ctrl+G' }))],
+    ], [
+      [fonts],
+      [tool('Smaller text', () => resizeText(-1), { text: '−', off: !t, key: 'Ctrl+Shift+<' }), sizeField(!t), tool('Bigger text', () => resizeText(1), { text: '+', off: !t, key: 'Ctrl+Shift+>' })],
+      [...[['bold', 'B'], ['italic', 'I'], ['underline', 'U']].map(([k, letter]) => tool(k[0].toUpperCase() + k.slice(1), () => toggle(k), { text: letter, on: isBox && lookNow(k), off: !isBox, key: `Ctrl+${letter}` })), tool('Strikethrough', strike, { text: 'S', on: isBox && struck(), off: !isBox }),
+        colorTool('Text colour', t && lookNow('color'), (c) => style({ color: c }), { off: !t }), tool('Clear formatting', plain, { i: 'plain', off: !isBox, key: 'Ctrl+\\' })],
+      Object.entries(ALIGN).map(([a, [name, key]]) => tool(name, () => alignText(a), { i: a, on: isBox && alignNow(t) === a, off: !isBox, key })),
+      [drop('Place in the box', () => list(Object.entries(PLACES).map(([v, name]) => [name, () => style({ valign: v }), { icon: v, on: t.valign === v }])), { i: isBox ? t.valign : 'middle', off: !isBox }),
+        drop('Line spacing', () => list([['Tight', 1], ['Normal', 1.15], ['Loose', 1.5], ['Double', 2]].map(([n, v]) => [n, () => style({ lead: v }), { on: t.lead === v }])), { i: 'spacing', off: !isBox }),
+        tool('Bullets', bullets, { i: 'list', on: isBox && t.paras.some((p) => p.list), off: !isBox, key: 'Ctrl+Shift+8' })],
+      [colorTool('Fill colour', filled?.fill, (c) => change({ fill: c }, (o) => o.type === 'box' || o.type === 'table'), { i: 'fill', none: 'No fill', off: !filled }),
+        colorTool('Line colour', first?.stroke, (c) => change({ stroke: c }, (o) => 'stroke' in o && (c || o.type === 'box' || o.type === 'image')), { i: 'line', none: 'No line', off: !lined }),
+        drop('Line style', () => list([...[2, 4, 8, 12, 20].map((n) => [`${n} thick`, () => change({ sw: n }, (o) => 'sw' in o), { on: first.sw === n }]), null, ['Solid', () => change({ dash: false }, (o) => o.type === 'box' || o.type === 'line')], ['Dashed', () => change({ dash: true }, (o) => o.type === 'box' || o.type === 'line')]]), { text: 'Line', off: !lined })],
       pictures.length && [tool('Show the whole picture', () => change({ fit: 'contain' }, (o) => o.type === 'image'), { text: 'Whole', on: pictures[0].fit === 'contain' }), tool('Fill the frame, cutting off the edges', () => change({ fit: 'cover' }, (o) => o.type === 'image'), { text: 'Fill frame', on: pictures[0].fit === 'cover' })],
-      things.length && [
-        one?.type === 'table' && drop('Rows and columns', () => list([['Add a row', row((cells) => cells.push(cells[0].map(() => ''))), { off: one.cells.length >= MOST.rows }], ['Add a column', row((cells) => cells.forEach((r) => r.push(''))), { off: one.cells[0].length >= MOST.columns }], ['Remove the last row', row((cells) => cells.pop()), { off: one.cells.length < 2 }], ['Remove the last column', row((cells) => cells.forEach((r) => r.pop())), { off: one.cells[0].length < 2 }]]), { text: 'Rows' }),
-        one && isMedia(one) && one.media && tool('Take the file out', () => change({ media: null }), { text: 'Take out' }),
-        drop('Order', () => list(orderItems()), { i: 'layers' }), drop('Line up', () => list(alignItems()), { i: 'align' }),
-        things.length > 1 && (first.g && things.every((o) => o.g === first.g) ? tool('Ungroup', ungroup, { text: 'Ungroup' }) : tool('Group', group, { text: 'Group', key: 'Ctrl+G' })),
-        tool('Duplicate', duplicate, { i: 'copy', key: 'Ctrl+D' }), tool('Delete', remove, { i: 'bin', key: 'Delete' }),
-      ],
-    ];
-    bar.replaceChildren(...groups.filter(Boolean).map((g) => h('div.adv-tools', {}, g)));
+      one?.type === 'table' && [drop('Rows and columns', () => list([['Add a row', row((cells) => cells.push(cells[0].map(() => ''))), { off: one.cells.length >= MOST.rows }], ['Add a column', row((cells) => cells.forEach((r) => r.push(''))), { off: one.cells[0].length >= MOST.columns }], ['Remove the last row', row((cells) => cells.pop()), { off: one.cells.length < 2 }], ['Remove the last column', row((cells) => cells.forEach((r) => r.pop())), { off: one.cells[0].length < 2 }]]), { text: 'Rows' })],
+      one && isMedia(one) && one.media && [tool('Take the file out', () => change({ media: null }), { text: 'Take out' })],
+    ]];
+    bar.replaceChildren(...rows.map((groups, i) => h('div.adv-row', { class: i ? 'looks' : '' }, groups.filter(Boolean).map((g) => h('div.adv-tools', {}, g)))));
     // Keeps its tallest height, so the slide doesn't change size under the mouse
     if (bar.offsetHeight > tallest) { tallest = bar.offsetHeight; bar.style.minHeight = `${tallest}px`; }
   }
@@ -955,9 +1013,20 @@ export async function openAdvanced({ clue, side: startSide, n: startAt = 0, only
     const key = e.key.toLowerCase();
     const run = (work) => { e.preventDefault(); work(); };
     if (e.key === 'Escape') return run(() => { if (pop) closePop(); else if (brush) stopBrush(); else if (editing) { endEdit(); desk.focus({ preventScroll: true }); } else choose([]); });
-    if (typing && !editing) return;
+    if (typing && !(editing && typing.isContentEditable)) return;
+    if (ctrl && editing) where(); // the cursor may have moved just now
     const look = ctrl && { b: 'bold', i: 'italic', u: 'underline' }[key];
     if (look) return run(() => toggle(look));
+    if (ctrl && textish().length) {
+      const by = e.shiftKey && { Period: 1, Comma: -1 }[e.code];
+      if (by) return run(() => resizeText(by));
+      const how = e.shiftKey && { l: 'left', e: 'center', r: 'right', j: 'justify' }[key];
+      if (textish()[0].type === 'box') {
+        if (how) return run(() => alignText(how));
+        if (e.shiftKey && e.code === 'Digit8') return run(bullets);
+        if (key === '\\') return run(plain);
+      }
+    }
     if (ctrl && key === 'z') return run(e.shiftKey ? redo : undo);
     if (ctrl && key === 'y') return run(redo);
     if (editing) return;

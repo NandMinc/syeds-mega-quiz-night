@@ -83,20 +83,20 @@ export function readWords(root, marks = []) {
   const paras = [];
   const at = marks.map(() => null);
   let line = null;
-  const open = (list, step = 0) => { line = { list, step, runs: [], n: 0, broke: false }; paras.push(line); };
+  const open = (list, align, step = 0) => { line = { list, align, step, runs: [], n: 0, broke: false }; paras.push(line); };
   const mark = (node, offset, more = 0) => marks.forEach((m, i) => { if (m.node === node && m.offset === offset) at[i] = line ? { p: paras.length - 1, c: line.n + more } : { p: paras.length, c: 0 }; });
   function walk(node, format) {
     if (node.nodeType === 3) {
-      if (!line) open(false); else if (line.broke) open(line.list);
+      if (!line) open(false); else if (line.broke) open(line.list, line.align);
       for (let i = 0; i <= node.data.length; i++) mark(node, i, i);
       line.runs.push({ ...format, t: node.data.replace(/\n/g, ' ') });
       line.n += node.data.length;
       return;
     }
     if (node.nodeType !== 1) return;
-    if (node.nodeName === 'BR') { if (!line) open(false); else if (line.broke) open(line.list); line.broke = true; return; }
+    if (node.nodeName === 'BR') { if (!line) open(false); else if (line.broke) open(line.list, line.align); line.broke = true; return; }
     const block = node !== root && node.nodeName === 'DIV';
-    if (block && (!line || line.n || line.broke)) open(node.dataset.list === '1', Number(node.dataset.step ?? 0));
+    if (block && (!line || line.n || line.broke)) open(node.dataset.list === '1', node.dataset.align, Number(node.dataset.step ?? 0));
     if (node.dataset.f) format = { ...format, ...JSON.parse(node.dataset.f) };
     [...node.childNodes].forEach((child, i) => { mark(node, i); walk(child, format); });
     mark(node, node.childNodes.length);
@@ -105,7 +105,7 @@ export function readWords(root, marks = []) {
   walk(root, {});
   if (!paras.length) open(false);
   const end = paras.at(-1);
-  return { paras: paras.map(({ list, step, runs }) => ({ list, ...(step ? { step } : {}), runs: join(runs) })), at: at.map((x) => (x && x.p < paras.length ? x : { p: paras.length - 1, c: end.n })) };
+  return { paras: paras.map(({ list, align, step, runs }) => ({ list, ...(align ? { align } : {}), ...(step ? { step } : {}), runs: join(runs) })), at: at.map((x) => (x && x.p < paras.length ? x : { p: paras.length - 1, c: end.n })) };
 }
 
 /** Selects the text between two places, in a box as drawWords (free.js) drew it. */

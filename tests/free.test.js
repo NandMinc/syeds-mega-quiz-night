@@ -135,6 +135,16 @@ describe('text', () => {
     assert.deepEqual(splice(start, at(0, 6), at(1, 2), 'X\nY'), { paras: [line({ t: 'one ' }, { t: 'twX', b: true }), line({ t: 'Y', b: true }, { t: 'ree' })], at: at(1, 1) });
     assert.deepEqual(splice([line()], at(0, 0), at(0, 0), 'a'), { paras: parasOf('a'), at: at(0, 1) });
   });
+  it('each line can have its own alignment, which stays through a save and through typing', () => {
+    const paras = [{ list: false, align: 'right', runs: [{ t: 'a' }] }, { list: true, align: 'center', runs: [{ t: 'b' }] }, { list: false, align: 'url(x)', runs: [{ t: 'c' }] }];
+    const [o] = first(boardWith([free(thing('a', 'box', { paras, align: 'justify' }))])).question.objs;
+    assert.deepEqual([o.align, ...o.paras.map((p) => p.align)], ['justify', 'right', 'center', undefined]);
+    assert.deepEqual(splice(o.paras, at(0, 1), at(0, 1), '\nx').paras.map((p) => p.align), ['right', 'right', 'center', undefined]);
+    const t = (data) => ({ nodeType: 3, nodeName: '#text', data });
+    const el = (nodeName, childNodes = [], dataset = {}) => ({ nodeType: 1, nodeName, childNodes, dataset });
+    assert.deepEqual(readWords(el('DIV', [el('DIV', [t('a'), el('BR'), t('b')], { align: 'right' }), el('DIV', [t('c')])])).paras, [
+      { list: false, align: 'right', runs: [{ t: 'a' }] }, { list: false, align: 'right', runs: [{ t: 'b' }] }, line({ t: 'c' })]);
+  });
   it('reads back what browsers make of typing, and drops looks that aren’t ours', () => {
     const t = (data) => ({ nodeType: 3, nodeName: '#text', data });
     const el = (nodeName, childNodes = [], dataset = {}) => ({ nodeType: 1, nodeName, childNodes, dataset });
