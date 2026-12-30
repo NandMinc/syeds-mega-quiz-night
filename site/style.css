@@ -114,6 +114,8 @@ input.code-input[type=text] { flex: 1; min-width: 0; padding: .3rem .8rem; font:
 .edit-cell strong { font: 400 1.25rem/1.1 var(--display); color: var(--text); } .edit-cell span { font-size: var(--small); line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .edit-cell em { font-size: var(--tiny); font-style: normal; font-weight: 700; color: light-dark(#a3132b, #ff9aa8); } .edit-cell:hover { border-color: var(--text); background: var(--card); }
 .edit-cell.done { border: 2px solid var(--line); border-top: 7px solid var(--tile); background: var(--card); color: var(--text); } .edit-cell.done:hover { border-color: var(--edge); }
+.edit-cell { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: pan-x pan-y; } .edit-cell.lifted { opacity: .35; } .edit-cell.onto { outline: 4px solid var(--focus); outline-offset: 2px; }
+.edit-cell.ghost { position: fixed; z-index: 40; margin: 0; pointer-events: none; rotate: 2deg; box-shadow: 0 .8rem 1.6rem #0005; background: var(--card); }
 
 dialog { border: 0; border-radius: var(--round-l); padding: 0; color: var(--text); background: var(--card); } dialog::backdrop { background: #120b24c4; }
 .ask { width: min(27rem, 92vw); } .ask form { display: grid; gap: 1rem; padding: 1.5rem; }

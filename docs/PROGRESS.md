@@ -16,6 +16,7 @@
 - `selectionchange` also comes from input fields. Check `e.target`, or redrawing a field on it goes round forever.
 
 ## Log (last ~10; older entries go to docs/archive/)
+- 2026-12-29 [Nathan's Claude]: Drag a square onto another in the editor to swap the questions. Points stay with the squares, titles follow (#34).
 - 2026-12-29 [Nathan's Claude]: The simple editor can put an image above full-size text (#32).
 - 2026-12-29 [Matt's Claude]: A YouTube sound never shows the video's picture: own Play button in previews, and slow loading isn't taken for blocked (#30).
 - 2026-12-29 [Matt's Claude]: The advanced editor has a formatting row like Google Slides: typed text sizes, alignment per line, zoom, shortcuts (#28).
