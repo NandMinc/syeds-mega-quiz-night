@@ -17,6 +17,8 @@ Friends make Jeopardy-style boards and play them together from different places,
 - A buzz pauses them for everyone. A wrong answer plays on.
 
 ## Two editors
+- Undo in the board editor (`site/lib/history.js`) keeps the whole board as text per step, so a new kind of change needs nothing, as long as it ends in `changed()` or `update()`. After an undo `board` is a new object: don't hold on to parts of it. Typing, or all that's done in one open question, is one step. Text boxes and the advanced editor have their own undo.
+- Uploads stay a day after the last board stopped using them (`tidy` in `server/media.js`), or undo would bring back broken pictures.
 - Dragging a square onto another swaps the questions (`site/lib/swap.js`). Points stay with the squares. A slide's title that says the old value gets the new one: only the top line, only where a value goes in a title, and in an answer only if it names the category or is the question's title too. Other numbers can be the question or answer itself.
 - Simple layouts are in `LAYOUTS` (`shared/board.js`). `image` has a small caption; `split` (beside) and `stack` (above) keep the text big.
 - The simple editor is the default. **Advanced** opens the other one (`site/pages/advanced.js`), for slides that need more. It only

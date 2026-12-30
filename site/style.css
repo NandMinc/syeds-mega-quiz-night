@@ -102,6 +102,8 @@ input.code-input[type=text] { flex: 1; min-width: 0; padding: .3rem .8rem; font:
 
 /* Editor */
 .title-input[type=text] { flex: 1; min-width: 8rem; border-color: transparent; font: 400 1.5rem/1.2 var(--display); } .title-input:hover { border-color: var(--line); }
+.undo-pair { display: flex; gap: .4rem; } .undo { display: grid; place-content: center; padding-inline: .6rem; } .undo svg { width: 1.3rem; height: 1.3rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.toast button { pointer-events: auto; margin-left: .8rem; padding: .2rem .7rem; border: 2px solid currentColor; border-radius: var(--round-s); color: inherit; background: none; font-weight: 800; } .toast button:hover { background: #fff3; }
 .saved { min-width: 5rem; text-align: right; font-size: var(--small); color: var(--soft); }
 .editor { width: 100%; max-width: 92rem; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; display: grid; gap: 1.25rem; } .progress { font-weight: 700; }
 .edit-scroll { overflow-x: auto; margin: -4px; padding: 4px 4px 8px; }

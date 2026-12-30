@@ -55,6 +55,7 @@ export function toast(message, kind = '') {
   toasts.hidePopover();
   toasts.showPopover();
   setTimeout(() => el.remove(), 4500);
+  return el;
 }
 
 /** A question in a dialog. Resolves to true, or to the text if there's an `input`, or to null when dismissed. */

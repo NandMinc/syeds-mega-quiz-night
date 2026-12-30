@@ -33,6 +33,7 @@ export function makeMedia(dir, store, quota) {
   const parts = join(dir, 'unfinished');
   mkdirSync(parts, { recursive: true });
   const busy = new Set(); // one upload at a time per person
+  let unusedSince = new Map(); // file → when it was first seen unused
   const coming = new Map(); // person → bytes on their way, as players' pictures count for their host, and the quota can't be raced
 
   return {
@@ -105,9 +106,16 @@ export function makeMedia(dir, store, quota) {
       stream.pipe(response);
     },
 
-    /** Removes uploads nothing has used for a day. */
+    /**
+     * Removes uploads nothing has used for a day. What was taken off a board today can still come back with undo, however old it is.
+     * A restart starts the day again.
+     */
     async tidy(now = Date.now()) {
-      for (const file of store.unusedMedia(now - 24 * 3600_000)) {
+      const unused = store.unusedMedia(now + 1);
+      unusedSince = new Map(unused.map((file) => [file, unusedSince.get(file) ?? now]));
+      for (const [file, since] of unusedSince) {
+        if (now - since < 24 * 3600_000) continue;
+        unusedSince.delete(file);
         await rm(join(dir, file), { force: true });
         store.forgetMedia(file);
       }
