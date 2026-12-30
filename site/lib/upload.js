@@ -13,6 +13,14 @@ export async function fromLink(text) {
   return { kind, file };
 }
 
+/** The picture that was copied last, for a Paste button. The browser may ask first. */
+export async function copiedPicture(clipboard = navigator.clipboard) {
+  if (!clipboard?.read) throw new Error('Your browser doesn’t let a button paste. Click the name and press Ctrl+V instead.');
+  const things = await clipboard.read().catch((error) => { throw new Error(error.name === 'NotAllowedError' ? 'Your browser didn’t let the site paste. Allow it, or click the name and press Ctrl+V.' : 'The clipboard couldn’t be read. Copy the picture again.'); });
+  for (const thing of things) { const type = thing.types.find((x) => x.startsWith('image/') && ACCEPT.image.includes(x)); if (type) return thing.getType(type); }
+  throw new Error('There’s no picture on the clipboard. Copy one first.');
+}
+
 const openPicture = (blob) => createImageBitmap(blob).catch(() => { throw new Error('Your browser can’t open that picture. Try a screenshot, PNG or JPG.'); });
 async function post(path, key, body) {
   const response = await fetch(path, { method: 'POST', headers: { 'X-Player': key }, body });

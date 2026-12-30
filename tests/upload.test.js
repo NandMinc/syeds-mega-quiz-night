@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module';
 import { it } from 'node:test';
 
 registerHooks({ resolve: (name, context, next) => next(name.startsWith('/shared/') ? new URL(`..${name}`, import.meta.url).href : name, context) });
-const { upload, WAITS } = await import('../site/lib/upload.js');
+const { copiedPicture, upload, WAITS } = await import('../site/lib/upload.js');
 
 const GOOD = [201, '{"kind":"image","file":"a.png"}'];
 /** Uploads against these replies, one per try, without waiting. Gives { result or error, tries }. */
@@ -31,4 +31,13 @@ it('it gives up in the end, and at once on a file that will never do', async (t)
 it('stopping it stops the tries too', async (t) => {
   const stop = new AbortController();
   assert.deepEqual(await run(t, [[502, '']], { signal: stop.signal, again: () => stop.abort() }), { result: null, tries: 1 });
+});
+
+it('a Paste button finds the copied picture, and says what’s wrong when there’s none', async () => {
+  const thing = (...types) => ({ types, getType: async (type) => type });
+  const board = (...things) => ({ read: async () => things });
+  assert.equal(await copiedPicture(board(thing('text/plain'), thing('text/html', 'image/png'))), 'image/png');
+  await assert.rejects(copiedPicture(board(thing('text/plain'), thing('image/svg+xml'))), /no picture/);
+  await assert.rejects(copiedPicture({ read: async () => { throw Object.assign(new Error('no'), { name: 'NotAllowedError' }); } }), /Allow it/);
+  await assert.rejects(copiedPicture({}), /Ctrl\+V/);
 });
