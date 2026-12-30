@@ -104,29 +104,48 @@ function makePlayer(media, controls) {
 function youTube(media, controls) {
   const query = new URLSearchParams({ enablejsapi: 1, origin: location.origin, playsinline: 1, rel: 0, controls: controls ? 1 : 0, disablekb: controls ? 0 : 1, start: media.start, ...(media.end ? { end: media.end } : {}) });
   const frame = h('iframe', { src: `${YOUTUBE}/embed/${media.id}?${query}`, allow: 'autoplay; encrypted-media; picture-in-picture', title: 'Video', referrerPolicy: 'strict-origin-when-cross-origin' });
-  // Only heard: the picture stays under the bars, unless the browser wants a tap on the player first
+  // Only heard: the player is never seen. If the browser wants a tap on it first, the tap goes through it, onto a label of ours
   const el = h('div.av', { class: [controls ? '' : 'follows', media.sound ? 'only-sound' : ''].join(' ') }, media.sound && bars(), frame);
+  const button = media.sound && h('button.unblock', { type: 'button', onclick: toggle });
+  if (button) el.append(button);
   let loaded = false;
   const post = (data) => { if (loaded) frame.contentWindow?.postMessage(JSON.stringify(data), YOUTUBE); };
   const command = (func, ...args) => post({ event: 'command', func, args });
+  const [ENDED, PLAYING, BUFFERING] = [0, 1, 3];
   let known = { state: -1, time: 0, at: 0 };
   let stuckSince = null;
   let ready;
   const isReady = new Promise((done) => { ready = done; });
+  const needsTap = (on) => { el.classList.toggle('needs-tap', on); label(); };
+  function label() {
+    if (!button) return;
+    const [stuck, on] = [el.classList.contains('needs-tap'), known.state === PLAYING || known.state === BUFFERING];
+    button.hidden = !controls && !stuck;
+    button.textContent = stuck ? 'Tap to turn on sound' : on ? 'Pause' : 'Play';
+    el.classList.toggle('playing', known.state === PLAYING);
+  }
+  /** Play and pause in a preview, where nobody else is to be followed. */
+  let patience;
+  function toggle() {
+    clearTimeout(patience);
+    if (known.state === PLAYING || known.state === BUFFERING) return command('pauseVideo');
+    if (known.state === ENDED) command('seekTo', media.start, true);
+    command('playVideo');
+    patience = setTimeout(() => { if (known.state !== PLAYING && known.state !== BUFFERING) needsTap(true); }, 3000);
+  }
   function hear({ source, origin, data }) {
     if (source !== frame.contentWindow || origin !== YOUTUBE) return;
     let m;
     try { m = JSON.parse(data); } catch { return; }
     if (m.event === 'onReady' || m.event === 'initialDelivery') { command('setVolume', volume * 100); ready(); }
     if (m.info && typeof m.info === 'object') {
-      if ('playerState' in m.info) known.state = m.info.playerState;
+      if ('playerState' in m.info) { known.state = m.info.playerState; if (known.state === PLAYING) needsTap(false); else label(); }
       if ('currentTime' in m.info) Object.assign(known, { time: m.info.currentTime, at: performance.now() });
     }
   }
   addEventListener('message', hear);
   frame.addEventListener('load', () => { loaded = true; post({ event: 'listening', id: 1, channel: 'widget' }); });
-  const PLAYING = 1;
-  const ENDED = 0;
+  label();
   return {
     el, ready: isReady,
     hold() {},
@@ -134,11 +153,12 @@ function youTube(media, controls) {
       if (controls || known.state === ENDED || (media.end && pos >= media.end)) return;
       const here = known.time + (known.state === PLAYING ? (performance.now() - known.at) / 1000 : 0);
       if (Math.abs(here - pos) > 0.75) command('seekTo', pos, true);
-      if (known.state === PLAYING) { stuckSince = null; el.classList.remove('needs-tap'); return; }
+      if (known.state === PLAYING) { stuckSince = null; needsTap(false); return; }
       command('playVideo');
+      if (known.state === BUFFERING) { stuckSince = null; return; } // only slow
       // Some browsers only let a video start from a tap on the video itself
       stuckSince ??= performance.now();
-      if (performance.now() - stuckSince > 3000) el.classList.add('needs-tap');
+      if (performance.now() - stuckSince > 3000) needsTap(true);
     },
     pause(pos) {
       stuckSince = null;
@@ -146,6 +166,6 @@ function youTube(media, controls) {
       if (Math.abs(known.time - pos) > 1) command('seekTo', pos, true);
     },
     volume() { command('setVolume', volume * 100); },
-    destroy() { removeEventListener('message', hear); },
+    destroy() { clearTimeout(patience); removeEventListener('message', hear); },
   };
 }
