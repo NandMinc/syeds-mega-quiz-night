@@ -44,7 +44,7 @@ function outline(shape, w, hh, sw) {
 // Text. Each run is a span that carries what's special about it in data-f, so that the editor can read it back after typing.
 
 export function drawWords(el, paras) {
-  el.replaceChildren(...(paras.length ? paras : [{ list: false, runs: [] }]).map((p) => h('div.free-line', { class: p.off ? 'off' : '', 'data-list': p.list ? '1' : null, 'data-step': p.step ? String(p.step) : null }, p.runs.map(({ t, ...f }) => {
+  el.replaceChildren(...(paras.length ? paras : [{ list: false, runs: [] }]).map((p) => h('div.free-line', { class: p.off ? 'off' : '', 'data-list': p.list ? '1' : null, 'data-align': p.align ?? null, 'data-step': p.step ? String(p.step) : null }, p.runs.map(({ t, ...f }) => {
     if (!Object.keys(f).length) return t;
     const span = h('span', { 'data-f': JSON.stringify(f) }, t);
     const s = span.style;

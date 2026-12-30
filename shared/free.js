@@ -8,7 +8,7 @@
 //   image      { media, fit, zoom, px, py, bright, blur, gray, flipX, flipY, mask, stroke, sw }
 //   video, audio { media, play? }                                                          (`play`: the click that starts it)
 //   table      { cells: [[text]], font, size, color, fill, stroke, headRow }
-// paras      = [{ list, step?, runs: [{ t, b, i, u, s, size, color, font }] }]   (a run says only what differs from its box)
+// paras      = [{ list, align?, step?, runs: [{ t, b, i, u, s, size, color, font }] }]   (a line or run says only what differs from its box)
 
 export const SHEET = { w: 1280, h: 720 };
 export const MOST = { slides: 10, objs: 60, steps: 30, paras: 60, runs: 200, words: 2000, notes: 2000, rows: 12, columns: 8, cell: 200 };
@@ -25,6 +25,9 @@ export const GRADIENTS = {
 };
 export const SHAPES = { rect: 'Rectangle', round: 'Rounded', ellipse: 'Circle', triangle: 'Triangle', diamond: 'Diamond', star: 'Star', bubble: 'Speech bubble', arrow: 'Block arrow' };
 export const BG = '#2a2147';
+export const ALIGNS = ['left', 'center', 'right', 'justify'];
+/** How a line is aligned if it doesn't say so itself. Bullets start at the left. */
+export const usualAlign = (o, para) => (para.list ? 'left' : o.align);
 
 /** The clicks at which something happens on a slide, in order. */
 export const stepsOf = (slide) => (slide.layout === 'free' ? [...new Set(slide.objs.flatMap((o) => [o.step, o.until, o.play, ...(o.paras ?? []).map((p) => p.step)]))].filter((n) => n > 0).sort((a, b) => a - b) : []);
@@ -75,7 +78,7 @@ function cleanParas(paras) {
   if (!Array.isArray(paras) || paras.length > MOST.paras) throw wrong(`A text box holds at most ${MOST.paras} lines.`);
   const clean = paras.map((p) => {
     if (!isObject(p) || !Array.isArray(p.runs) || p.runs.length > MOST.runs) throw wrong('A slide has broken text.');
-    return { list: p.list === true, ...at('step', p), runs: p.runs.map(cleanRun).filter((r) => r.t) };
+    return { list: p.list === true, ...(ALIGNS.includes(p.align) && { align: p.align }), ...at('step', p), runs: p.runs.map(cleanRun).filter((r) => r.t) };
   });
   if (wordsOf(clean).length > MOST.words) throw wrong(`A text box holds at most ${MOST.words} characters.`);
   return clean;
@@ -87,7 +90,7 @@ const TYPES = {
   box: (o) => ({
     shape: oneOf(o.shape, Object.keys(SHAPES), 'rect'), fill: color(o.fill, null), ...edge(o), ...flags(o, 'dash'), paras: cleanParas(o.paras), ...lettering(o),
     bold: o.bold === true, italic: o.italic === true, underline: o.underline === true,
-    align: oneOf(o.align, ['left', 'center', 'right'], 'center'), valign: oneOf(o.valign, ['top', 'middle', 'bottom'], 'middle'), lead: number(o.lead, 0.8, 3, 1.15),
+    align: oneOf(o.align, ALIGNS, 'center'), valign: oneOf(o.valign, ['top', 'middle', 'bottom'], 'middle'), lead: number(o.lead, 0.8, 3, 1.15),
   }),
   line: (o) => ({ stroke: color(o.stroke, '#ffffff'), sw: number(o.sw, 1, 60, 8), ...flags(o, 'dash'), head: oneOf(o.head, ['end', 'both'], null) }),
   image: (o, media) => ({

@@ -21,6 +21,8 @@ Friends make Jeopardy-style boards and play them together from different places,
   changes slides that were really edited there, so looking around leaves a simple slide simple.
 - An advanced slide has `layout: 'free'` and a list of things on a sheet of 1280 x 720 (`shared/free.js` has the whole shape).
   Its text is lines of runs, never HTML, and the server checks every field.
+- Its toolbar has two rows that stay put: adding and arranging, then looks, greyed out when they don't apply. A line can have its own
+  `align`. Without one it goes by its box, or to the left if it's a bullet (`usualAlign`).
 - A question or answer can have several slides: `clue.question` and `clue.answer` are the first, `clue.more` has the rest.
   Always go through `slidesOf` and `setSlides`.
 - In a game, `clue.n` is the slide that's up and `clue.step` the last part that came in. The host goes `next` and `back`, except

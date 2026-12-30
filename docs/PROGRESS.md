@@ -4,7 +4,7 @@
 | Task | Issue | Who | Files it owns | State |
 | --- | --- | --- | --- | --- |
 | Hosting | see issues | Nathan's Claude | server side only | waiting for the keys and the app |
-| Host controls the final | #26 | Matt's Claude | `game.js`, `host.js`, `play.js`, `editor.js` | in review |
+| Advanced editor toolbar | #28 | Matt's Claude | `advanced.js`, `advanced.css`, `words.js`, `free.js` | in review |
 
 ## Next
 1. A real game night, then fix what annoyed people
@@ -14,8 +14,10 @@
 - Pages rebuild a part only when its data changed (`region` in `site/lib/dom.js`). Rebuilding always would swallow clicks.
 - YouTube needs a `Referrer-Policy` that names the site, or it refuses to play.
 - In WebKit, a "Refused to apply a stylesheet" warning comes from Playwright's screenshots, not from the site.
+- `selectionchange` also comes from input fields. Check `e.target`, or redrawing a field on it goes round forever.
 
 ## Log (last ~10; older entries go to docs/archive/)
+- 2026-12-29 [Matt's Claude]: The advanced editor has a formatting row like Google Slides: typed text sizes, alignment per line, zoom, shortcuts (#28).
 - 2026-12-28 [Matt's Claude]: In the final the host can change the wager rules, set or bar anyone's wager, and change what a question is worth (#26).
 - 2026-12-28 [Matt's Claude]: A category can have a picture with its name, or instead of it (#24).
 - 2026-12-28 [Matt's Claude]: Answers and slide text hold 2000 characters for long lists, and the boxes grow (#22).
@@ -25,4 +27,3 @@
 - 2026-12-27 [Nathan's Claude]: Everyone picks, closest number, Daily Doubles, countdown, copy and paste questions, results, category colours, see it as a player, preview a board as a practice game, several lines or things in with one click, all slides in the simple editor (#14).
 - 2026-12-27 [Nathan's Claude]: Title page, multiple choice, click a spot, take back a right or wrong, a final made of steps, one set of sizes (#14).
 - 2026-12-27 [Nathan's Claude]: Answers by putting things in order (#12).
-- 2026-12-27 [Nathan's Claude]: Rules slides, several boards, a final question, gimmicks, points by hand (#8), PowerPoint and Google Slides import (#9), light and dark, sound from links (#10).
