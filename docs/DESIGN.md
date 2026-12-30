@@ -17,6 +17,7 @@ Friends make Jeopardy-style boards and play them together from different places,
 - A buzz pauses them for everyone. A wrong answer plays on.
 
 ## Two editors
+- Dragging a square onto another swaps the questions (`site/lib/swap.js`). Points stay with the squares. A slide's title that says the old value gets the new one: only the top line, only where a value goes in a title, and in an answer only if it names the category or is the question's title too. Other numbers can be the question or answer itself.
 - Simple layouts are in `LAYOUTS` (`shared/board.js`). `image` has a small caption; `split` (beside) and `stack` (above) keep the text big.
 - The simple editor is the default. **Advanced** opens the other one (`site/pages/advanced.js`), for slides that need more. It only
   changes slides that were really edited there, so looking around leaves a simple slide simple.

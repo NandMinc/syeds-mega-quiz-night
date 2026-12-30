@@ -9,6 +9,7 @@ import { openPreview } from '../lib/preview.js';
 import { makeSheet } from '../lib/free.js';
 import { makeSlide } from '../lib/slide.js';
 import { categoryLook } from '../lib/stage.js';
+import { swapClues, swappable } from '../lib/swap.js';
 import { ACCEPT, fromLink, upload as send } from '../lib/upload.js';
 import { fromBoard, fromList } from './borrow.js';
 import { drawKit } from './kit.js';
@@ -62,7 +63,8 @@ export async function editor(app, id) {
   const tools = h('div.row');
   const flow = h('nav.flow', { 'aria-label': 'Parts of the game' });
   const section = h('div.part');
-  const boardPart = [h('div.section-head', {}, progress, tools), h('div.edit-scroll', {}, grid), h('p.hint', {}, 'Click a square to write its question and answer. Empty squares can’t be picked in a game.')];
+  swappable(grid, '.edit-cell', (from, to) => swap(from, to));
+  const boardPart = [h('div.section-head', {}, progress, tools), h('div.edit-scroll', {}, grid), h('p.hint', {}, 'Click a square to write its question and answer. Drag one onto another to swap them (Shift and an arrow key does it too). Empty squares can’t be picked in a game.')];
   async function saveNow() {
     // A save that's already going has the board as it was a moment ago, so wait for it and save what came after
     await save();
@@ -234,7 +236,7 @@ export async function editor(app, id) {
       ...Array.from({ length: rows() }, (_, r) => round.categories.map(({ clues }, c) => {
         const clue = clues[r];
         const done = isPlayable(clue);
-        return h('button.edit-cell', { ...(done ? paint(round.categories[c].color ?? c, 'done') : {}), 'aria-label': `${clue.value} points: ${summary(clue) || (done ? 'a slide' : 'empty')}`, onclick: () => openClue(c, r) },
+        return h('button.edit-cell', { ...(done ? paint(round.categories[c].color ?? c, 'done') : {}), 'aria-label': `${clue.value} points: ${summary(clue) || (done ? 'a slide' : 'empty')}`, 'data-at': `${c} ${r}`, onclick: () => openClue(c, r), onkeydown: (event) => nudge(event, c, r) },
           h('strong', {}, String(clue.value)), h('span', {}, summary(clue) || (done ? 'A slide' : 'Add a question')), done && isEmpty(clue, 'answer') && h('em', {}, 'No answer yet'), clue.double && h('em.double', {}, 'Daily Double'));
       })).flat());
     tools.replaceChildren(...[
@@ -247,6 +249,20 @@ export async function editor(app, id) {
       ...(board.rounds.length > 1 ? [part > 0 && h('button.button', { onclick: () => moveBoard(-1) }, 'Play earlier'), part < board.rounds.length - 1 && h('button.button', { onclick: () => moveBoard(1) }, 'Play later'), h('button.button', { onclick: removeBoard }, 'Remove board')] : [])].filter(Boolean));
   }
   const update = () => { draw(); changed(); };
+  /** Two squares, each as its `data-at`, trade questions. */
+  function swap(from, to) {
+    const [a, b] = [from, to].map((at) => { const [c, r] = at.split(' ').map(Number); return { c, r }; });
+    const titles = swapClues(round.categories, a, b);
+    update();
+    grid.querySelector(`[data-at="${to}"]`)?.focus({ preventScroll: true });
+    if (titles.length) toast(`Swapped. The title now says ${titles.slice(0, 2).map((x) => `“${x.length > 60 ? `${x.slice(0, 60)}…` : x}”`).join(' and ')}.`);
+  }
+  function nudge(event, c, r) {
+    const [dc, dr] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key] ?? [];
+    if (dc === undefined || !event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+    event.preventDefault();
+    if (round.categories[c + dc]?.clues[r + dr]) swap(`${c} ${r}`, `${c + dc} ${r + dr}`);
+  }
   function pickColor(category, c) {
     const use = (color) => { if (color === null) delete category.color; else category.color = color; dialog.close(); update(); };
     const own = h('input', { type: 'color', value: typeof category.color === 'string' ? category.color : '#e0483e' });
