@@ -106,7 +106,8 @@ Friends make Jeopardy-style boards and play them together from different places,
 - Not taken over: charts, diagrams, movement, transitions, freely drawn shapes (they become rectangles). Fonts become the nearest of ours.
 
 ## Links
-- YouTube plays in its own frame. In a sound's place it has `sound: true` and its picture is covered.
+- YouTube plays in its own frame. In a sound's place it has `sound: true` and its picture is never shown, also
+  not when the browser wants a tap first: that goes through the unseen player.
 - Any other link is fetched once by the server and kept as an upload. It only connects to public addresses, checked when connecting
   and at every redirect (`server/link.js`).
 
