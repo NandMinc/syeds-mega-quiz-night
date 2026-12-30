@@ -23,6 +23,15 @@ it('drops media that doesn’t fit the layout', () => {
   board.rounds[0].categories[0].clues[0].question = { layout: 'text', text: 'x', media: { kind: 'youtube', id: 'dQw4w9WgXcQ' } };
   assert.equal(cleanBoard(board).rounds[0].categories[0].clues[0].question.media, null);
 });
+it('keeps an image above text, but no video there', () => {
+  const board = emptyBoard();
+  const [one, two] = board.rounds[0].categories[0].clues;
+  one.question = { layout: 'stack', text: 'Who is this?', media: { kind: 'image', file: `${'a'.repeat(22)}.png` } };
+  two.question = { layout: 'stack', text: 'x', media: { kind: 'youtube', id: 'dQw4w9WgXcQ' } };
+  const [first, second] = cleanBoard(board).rounds[0].categories[0].clues;
+  assert.deepEqual(first.question, one.question);
+  assert.deepEqual(second.question, { layout: 'stack', text: 'x', media: null });
+});
 it('reads every kind of YouTube link', () => {
   const id = 'dQw4w9WgXcQ';
   for (const link of [`https://www.youtube.com/watch?v=${id}`, `youtube.com/watch?v=${id}&list=x`, `https://youtu.be/${id}?si=abc`, `https://m.youtube.com/shorts/${id}`, `https://www.youtube.com/embed/${id}`, `https://music.youtube.com/watch?v=${id}`]) assert.deepEqual(readYouTube(link), { id, start: 0 }, link);

@@ -32,7 +32,8 @@ export const LIMITS = { title: 80, category: 60, text: 2000, answer: 2000, categ
 export const LAYOUTS = {
   text: { name: 'Text', media: [] },
   image: { name: 'Image', media: ['image'] },
-  split: { name: 'Text + image', media: ['image'] },
+  split: { name: 'Text beside image', media: ['image'] },
+  stack: { name: 'Image above text', media: ['image'] },
   video: { name: 'Video', media: ['video', 'youtube'] },
   audio: { name: 'Audio', media: ['audio', 'youtube', 'video'] },
 };
